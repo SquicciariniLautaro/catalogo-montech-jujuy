@@ -7,7 +7,7 @@ import {
   leerInfoCatalogo, filaParaGuardar, problemasInfo, linkValido,
   LIMITE_AVISO, LIMITE_TITULO, LIMITE_TEXTO, LIMITE_NOMBRE_GRUPO, MAXIMO_BLOQUES, MAXIMO_GRUPOS,
 } from './infoCatalogo';
-import { AvisoCatalogo, InfoAlPie } from './BloquesCatalogo';
+import { AvisoCatalogo, GruposWhatsApp, InfoAlPie } from './BloquesCatalogo';
 
 const claseInput = 'border border-gray-300 p-2 rounded-lg w-full min-w-0 bg-gray-50 focus:bg-white outline-none text-base md:text-sm';
 const claseBotonChico = 'text-xs font-bold px-2 py-1.5 rounded-md hover:bg-gray-100 disabled:opacity-30';
@@ -85,8 +85,8 @@ export default function PestanaCatalogo({ conBloqueo, guardando }) {
         <div>
           <h2 className="text-lg font-black text-gray-900">Informacion del catalogo</h2>
           <p className="text-xs font-medium text-gray-500">
-            Lo que escribas aca se ve en el catalogo publico: el aviso arriba, debajo del logo, y los grupos de WhatsApp y los recuadros
-            al final. Cambialo cuando quieras y toca Guardar.
+            Lo que escribas aca se ve en el catalogo publico: el aviso y los grupos de WhatsApp arriba, debajo del logo, y los
+            recuadros al final. Cambialo cuando quieras y toca Guardar.
           </p>
         </div>
 
@@ -227,8 +227,9 @@ export default function PestanaCatalogo({ conBloqueo, guardando }) {
       <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-gray-200 max-w-2xl">
         <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2">Asi se ve en el catalogo</p>
         <AvisoCatalogo texto={vistaPrevia.aviso} />
+        <GruposWhatsApp grupos={vistaPrevia.grupos} />
         <p className="text-center text-[11px] text-gray-400 border border-dashed border-gray-300 rounded-lg py-3">(lista de equipos)</p>
-        <InfoAlPie bloques={vistaPrevia.bloques} grupos={vistaPrevia.grupos} />
+        <InfoAlPie bloques={vistaPrevia.bloques} />
       </div>
     </div>
   );
