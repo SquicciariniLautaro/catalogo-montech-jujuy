@@ -3,11 +3,12 @@ import { supabase } from './supabase';
 import toast from 'react-hot-toast';
 import FirmaLambda from './FirmaLambda';
 import AvisoPago from './AvisoPago';
+import PestanaCatalogo from './PestanaCatalogo';
 import { contabilizar, calcularMargenes } from './contabilidad';
 import { dolarDeCompra, dolarDeUnidad, costoEnPesos, comprasDeUnidades, cambiosDeCompra } from './compras';
 import { armarPlanes, leerPorcentaje, calcularPlan, textoParaCopiar, AVISO_CUOTAS } from './cuotas';
 import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, MENSAJE_SOLO_LECTURA } from './servicio';
-import { numeroWhatsApp, numeroWhatsAppLegible, mensajeCuenta, enlaceWhatsApp } from './whatsapp';
+import { numeroWhatsApp, numeroWhatsAppLegible, mensajeCuenta, mensajeSena, enlaceWhatsApp } from './whatsapp';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 
 instalarSoloLectura(supabase);
@@ -1166,6 +1167,8 @@ function Admin() {
   const [listaRevendedores, setListaRevendedores] = useState([]); // revendedores guardados
   const [revForm, setRevForm] = useState(null); // { id, nombre, celular, bloqueaNombre }
   const [carritoCelular, setCarritoCelular] = useState('');
+  const [contactosSena, setContactosSena] = useState([]); // celulares de quienes señan (tabla senas_contactos)
+  const [celularSena, setCelularSena] = useState(null); // { nombre, celular }: modal para cargar el celular de una seña
   const [cargando, setCargando] = useState(true);
 
   // cotizacion_costo = dolar de compra; vacio = el "Costo $" de arriba
@@ -1448,6 +1451,10 @@ function Admin() {
       }
     }
     setListaRevendedores(guardados);
+
+    // Celulares de quienes señan (tabla opcional: si falta, las señas se ven sin celular)
+    const contactos = await traerTodo(() => supabase.from('senas_contactos').select('*').order('nombre'));
+    setContactosSena(contactos.error ? [] : contactos.data);
 
     setEnRevendedor([
       ...(celRevendedor.data || []).map((u) => ({ ...u, tabla: 'celulares' })),
@@ -1920,8 +1927,10 @@ function Admin() {
         g.pagos += 1;
       }
     });
-    // Los revendedores guardados aparecen aunque no tengan equipos ni pagos
+    // Los revendedores guardados aparecen aunque no tengan equipos ni pagos. Los celulares de las
+    // senas solo completan las cuentas abiertas: una sena cerrada no vuelve a aparecer.
     lista.forEach((r) => {
+      if (cuenta === 'sena' && !grupos[normalizar(r.nombre)]) return;
       const g = grupo(r.nombre);
       g.celular = r.celular || '';
       g.idLista = r.id;
@@ -1942,8 +1951,9 @@ function Admin() {
   };
 
   const gruposRevendedor = armarGrupos('revendedor', enRevendedor, pagosRevendedor, listaRevendedores);
-  // Las senas no usan lista guardada: la cuenta existe mientras haya equipos senados o plata entregada
-  const gruposSena = armarGrupos('sena', enSena, pagosSena, []);
+  // Las senas no usan lista guardada: la cuenta existe mientras haya equipos senados o plata
+  // entregada. De senas_contactos solo se toma el celular.
+  const gruposSena = armarGrupos('sena', enSena, pagosSena, contactosSena);
   const gruposDe = (cuenta) => (cuenta === 'sena' ? gruposSena : gruposRevendedor);
 
   // Enlace de WhatsApp con el resumen de la cuenta de un revendedor: equipos, precios y saldo
@@ -1967,6 +1977,54 @@ function Admin() {
         saldoArs: g.saldoArs,
       })
     );
+
+  // Enlace de WhatsApp con el detalle de una sena: equipos y cuando se senaron, lo entregado y lo que resta
+  const enlaceSenaWhatsApp = (g) =>
+    enlaceWhatsApp(
+      numeroWhatsApp(g.celular),
+      mensajeSena({
+        nombre: g.nombre,
+        items: g.lotes.map((lote) => ({
+          descripcion:
+            (lote.tabla === 'celulares'
+              ? lote.modelo + ' ' + (lote.capacidad || '') + (lote.color ? ' ' + lote.color : '') + (lote.bateria ? ' (bat. ' + lote.bateria + '%)' : '')
+              : lote.tipo + ' - ' + lote.modelo + (lote.color ? ' ' + lote.color : '')
+            ).replace(/\s+/g, ' '),
+          cantidad: lote.cantidad,
+          precioTotalArs: lote.precioTotalArs,
+          fecha: lote.fecha_revendedor,
+        })),
+        totalArs: g.totalArs,
+        pagos: g.movimientos.filter((m) => m.ars > 0).map((m) => ({ fecha: m.fecha, ars: m.ars })),
+        aplicadoArs: g.aplicadoArs,
+        saldoArs: g.saldoArs,
+      })
+    );
+
+  // Guarda (o cambia) el celular de quien sena. Devuelve el error si la tabla no existe.
+  async function guardarCelularSena(nombre, celular) {
+    const clave = normalizar(nombre);
+    if (!clave) return { error: null };
+    return supabase
+      .from('senas_contactos')
+      .upsert({ nombre, clave, celular: celular.trim() || null }, { onConflict: 'clave' });
+  }
+
+  async function confirmarCelularSena() {
+    const { error } = await guardarCelularSena(celularSena.nombre, celularSena.celular);
+    if (error) {
+      toast.error(
+        /senas_contactos|relation|schema cache/i.test(error.message)
+          ? 'Para guardar el celular de las señas hay que actualizar la base de datos (correr sql/celular-senas.sql).'
+          : 'No se pudo guardar el celular: ' + error.message,
+        { duration: 6000 }
+      );
+      return;
+    }
+    setCelularSena(null);
+    toast.success('Celular guardado');
+    cargarDatos(false);
+  }
 
   // Pestana Ventas: cada peso cuenta una sola vez, el dia en que entro (ver contabilidad.js).
   // Los pagos a cuenta de revendedores y senas suman el dia del pago; el equipo que despues se
@@ -2204,6 +2262,10 @@ function Admin() {
 
     if (sinPrecioFijo) toast.error(AVISO_SIN_PRECIO_FIJO, { duration: 9000 });
     if (cuenta === 'revendedor') await asegurarEnLista(nombre, carritoCelular);
+    if (cuenta === 'sena' && carritoCelular.trim()) {
+      const { error } = await guardarCelularSena(nombre, carritoCelular);
+      if (error) toast.error('La seña se guardo, pero no el celular (falta correr sql/celular-senas.sql).', { duration: 6000 });
+    }
 
     if (entregadoCarritoArs > 0) {
       const { error } = await registrarPagoCuenta(cuenta, nombre, entregadoCarritoArs);
@@ -3363,6 +3425,7 @@ function Admin() {
           </button>
           <button onClick={() => cambiarTab('ventas')} className={claseTab('ventas')}>Ventas</button>
           <button onClick={() => cambiarTab('tarjeta')} className={claseTab('tarjeta')}>Tarjeta</button>
+          <button onClick={() => cambiarTab('catalogo')} className={claseTab('catalogo')}>Catálogo</button>
         </div>
 
         {/* ===================== TAB CELULARES ===================== */}
@@ -3725,7 +3788,7 @@ function Admin() {
                     </a>
                     {!numeroWhatsApp(g.celular) && (
                       <span className="block mt-0.5 text-[11px] font-medium text-amber-700">
-                        No se reconoce como numero de WhatsApp: corregilo en Editar datos (con codigo de area, ej: 388 5123456).
+                        No se reconoce como numero de WhatsApp: corregilo en {cuentaTab === 'sena' ? 'Celular' : 'Editar datos'} (con codigo de area, ej: 388 5123456).
                       </span>
                     )}
                   </div>
@@ -3833,6 +3896,27 @@ function Admin() {
                       </button>
                     </Fragment>
                   )}
+                  {cuentaTab === 'sena' && (
+                    <Fragment>
+                      {/* Abre el chat del cliente con el detalle de la seña ya escrito (sin celular, WhatsApp deja elegir el chat) */}
+                      <a
+                        href={enlaceSenaWhatsApp(g)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={numeroWhatsApp(g.celular) ? 'Abre su chat con el detalle de la seña' : 'No tiene celular cargado: WhatsApp te deja elegir el chat'}
+                        className="basis-full md:basis-auto text-center bg-[#25D366] text-white px-3 py-2.5 md:py-1.5 rounded-lg text-xs font-bold hover:bg-[#1ebe5b] transition"
+                      >
+                        Enviar seña por WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setCelularSena({ nombre: g.nombre, celular: g.celular || '' })}
+                        className="flex-1 md:flex-none bg-white border border-gray-300 text-gray-800 px-3 py-2.5 md:py-1.5 rounded-lg text-xs font-bold hover:bg-gray-50 transition"
+                      >
+                        {g.celular ? 'Cambiar celular' : 'Agregar celular'}
+                      </button>
+                    </Fragment>
+                  )}
                 </div>
                 {g.lotes.length === 0 && <p className="px-3 md:px-4 py-3 text-xs text-gray-500">{textosTab.sinEquipos}</p>}
                 <div className="divide-y divide-gray-100">
@@ -3903,6 +3987,7 @@ function Admin() {
 
         {/* ===================== TAB VENTAS ===================== */}
         {activeTab === 'tarjeta' && <PestanaTarjeta conBloqueo={conBloqueo} guardando={guardando} />}
+        {activeTab === 'catalogo' && <PestanaCatalogo conBloqueo={conBloqueo} guardando={guardando} />}
 
         {activeTab === 'ventas' && (
         <div className="space-y-4">
@@ -4625,9 +4710,11 @@ function Admin() {
               empezarEscribiendo={carritoCuenta === 'sena'}
             />
 
-            {carritoCuenta === 'revendedor' && carritoNombre.trim() && !grupoCarrito && (
+            {carritoNombre.trim() && (carritoCuenta === 'sena' ? !(grupoCarrito && grupoCarrito.celular) : !grupoCarrito) && (
               <Fragment>
-                <label className="text-xs font-bold text-gray-600 mt-3 mb-1 block">Celular del revendedor (opcional)</label>
+                <label className="text-xs font-bold text-gray-600 mt-3 mb-1 block">
+                  {carritoCuenta === 'sena' ? 'Celular de quien seña (opcional, para mandarle la seña por WhatsApp)' : 'Celular del revendedor (opcional)'}
+                </label>
                 <input
                   type="tel"
                   inputMode="tel"
@@ -4637,7 +4724,7 @@ function Admin() {
                   className={claseInputModal}
                 />
                 <p className="text-[11px] font-medium text-gray-500 mt-1">
-                  Es un revendedor nuevo: queda guardado en la lista.
+                  {carritoCuenta === 'sena' ? 'Queda guardado para mandarle el detalle de la seña.' : 'Es un revendedor nuevo: queda guardado en la lista.'}
                   {carritoCelular.trim() &&
                     (numeroWhatsApp(carritoCelular)
                       ? ' WhatsApp: ' + numeroWhatsAppLegible(numeroWhatsApp(carritoCelular))
@@ -5149,6 +5236,47 @@ function Admin() {
 
             <div className="flex gap-3 mt-4">
               <button type="button" onClick={() => setRevForm(null)} className="flex-1 bg-gray-200 text-gray-800 px-4 py-2.5 rounded-lg font-bold hover:bg-gray-300 transition">
+                Cancelar
+              </button>
+              <button type="submit" disabled={guardando} className="disabled:opacity-60 flex-1 bg-purple-600 text-white px-4 py-2.5 rounded-lg font-bold shadow-sm hover:bg-purple-700 transition">
+                Guardar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: CELULAR DE QUIEN SEÑA */}
+      {celularSena && (
+        <div className="fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-3 md:p-4 backdrop-blur-sm">
+          <form
+            onSubmit={conBloqueo(confirmarCelularSena)}
+            autoComplete="off"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-4 md:p-6 border border-gray-100 max-h-[90vh] overflow-y-auto"
+          >
+            <h2 className="text-xl font-bold text-gray-800">Celular de {celularSena.nombre}</h2>
+            <p className="text-[11px] font-medium text-gray-500 mt-1">Para mandarle el detalle de la seña por WhatsApp.</p>
+
+            <label className="text-xs font-bold text-gray-600 mt-4 mb-1 block">Celular</label>
+            <input
+              autoFocus
+              type="tel"
+              inputMode="tel"
+              value={celularSena.celular}
+              onChange={(e) => setCelularSena({ ...celularSena, celular: e.target.value })}
+              placeholder="Ej: 388 5123456"
+              className={claseInputModal}
+            />
+            {celularSena.celular.trim() && (
+              <p className={'text-[11px] font-medium mt-1 ' + (numeroWhatsApp(celularSena.celular) ? 'text-green-700' : 'text-amber-700')}>
+                {numeroWhatsApp(celularSena.celular)
+                  ? 'WhatsApp: ' + numeroWhatsAppLegible(numeroWhatsApp(celularSena.celular))
+                  : 'No se reconoce como numero de WhatsApp. Cargalo con codigo de area, ej: 388 5123456'}
+              </p>
+            )}
+
+            <div className="flex gap-3 mt-4">
+              <button type="button" onClick={() => setCelularSena(null)} className="flex-1 bg-gray-200 text-gray-800 px-4 py-2.5 rounded-lg font-bold hover:bg-gray-300 transition">
                 Cancelar
               </button>
               <button type="submit" disabled={guardando} className="disabled:opacity-60 flex-1 bg-purple-600 text-white px-4 py-2.5 rounded-lg font-bold shadow-sm hover:bg-purple-700 transition">

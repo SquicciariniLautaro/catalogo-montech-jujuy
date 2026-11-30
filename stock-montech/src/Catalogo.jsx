@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import FirmaLambda from './FirmaLambda';
 import SimuladorTarjeta from './SimuladorTarjeta';
+import { AvisoCatalogo, InfoAlPie } from './BloquesCatalogo';
+import { leerInfoCatalogo } from './infoCatalogo';
 
 // Normaliza texto para comparar: quita caracteres raros, espacios repetidos y pasa a mayusculas
 const normalizar = (v) =>
@@ -231,6 +233,8 @@ function Catalogo() {
   const [esAdmin, setEsAdmin] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [tabActiva, setTabActiva] = useState('celulares');
+  // Aviso, recuadros y grupos de WhatsApp que escribe el dueno (sin la tabla, los textos iniciales)
+  const [info, setInfo] = useState(() => leerInfoCatalogo(null));
 
   const numeroMontech = '5493885265866';
 
@@ -249,6 +253,13 @@ function Catalogo() {
           .single();
 
         if (configData) setCotizacion(Number(configData.cotizacion_dolar) || 1250);
+
+        // Si la tabla todavia no existe, quedan los textos iniciales
+        const { data: infoData, error: errorInfo } = await supabase
+          .from('catalogo_info')
+          .select('aviso,bloques,grupos')
+          .eq('id', 1);
+        if (!errorInfo && infoData) setInfo(leerInfoCatalogo(infoData[0]));
 
         // Precios por cantidad de los accesorios: si no estan disponibles, se usa el precio de lista
         const { data: escalasData } = await traerTodo(() =>
@@ -445,14 +456,17 @@ function Catalogo() {
         </a>
       )}
 
-      <div className="flex justify-center items-center mb-2 mt-3">
+      {/* logo-catalogo.png es el logo recortado (logo.png tiene mucho margen vacio alrededor) */}
+      <div className="flex justify-center items-center mb-3 mt-4">
         <img
-          src="/logo.png"
+          src="/logo-catalogo.png"
           alt="Montech Jujuy"
-          className="h-20 md:h-36 object-contain drop-shadow-xl"
+          className="h-24 md:h-32 object-contain drop-shadow-xl"
           onError={(e) => { e.target.style.display = 'none'; }}
         />
       </div>
+
+      <AvisoCatalogo texto={info.aviso} />
 
       {/* PESTAÑAS */}
       <div className="flex gap-2 mb-2">
@@ -706,9 +720,11 @@ function Catalogo() {
         </div>
       )}
 
-      <div className="mt-2 text-right text-[10px] text-gray-400 font-semibold px-1 mb-6">
+      <div className="mt-2 text-right text-[10px] text-gray-400 font-semibold px-1">
         Cotizacion de referencia USD: ${cotizacion.toLocaleString('es-AR')}
       </div>
+
+      <InfoAlPie bloques={info.bloques} grupos={info.grupos} />
 
       <div className="mt-auto pt-6 pb-2 flex flex-col items-center w-full">
         <a

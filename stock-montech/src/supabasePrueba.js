@@ -76,6 +76,9 @@ const tablas = {
     { id: 4, nombre: 'Pedro', clave: 'PEDRO', celular: null },
   ],
   catalogo_config: [],
+  // Informacion del catalogo: vacia = textos iniciales (src/infoCatalogo.js)
+  catalogo_info: [],
+  senas_contactos: [{ id: 1, nombre: 'Lucia', clave: 'LUCIA', celular: '388 4123456' }],
   // Intereses de las cuotas con tarjeta (los del Excel del local)
   planes_tarjeta: [
     { cuotas: 1, interes: 15, comision: null, visible: false },

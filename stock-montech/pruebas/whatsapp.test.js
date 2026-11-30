@@ -1,7 +1,7 @@
 // Pruebas del mensaje de WhatsApp a los revendedores: npm run probar
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numeroWhatsApp, numeroWhatsAppLegible, mensajeCuenta, enlaceWhatsApp } from '../src/whatsapp.js';
+import { numeroWhatsApp, numeroWhatsAppLegible, mensajeCuenta, mensajeSena, enlaceWhatsApp } from '../src/whatsapp.js';
 
 test('reconoce el celular como se cargue', () => {
   const esperado = '5493885123456';
@@ -61,4 +61,44 @@ test('cuenta al dia o con plata a favor', () => {
 test('el enlace abre el chat con el mensaje escrito', () => {
   assert.equal(enlaceWhatsApp('5493885123456', 'Hola! $ 1.000'), 'https://wa.me/5493885123456?text=Hola!%20%24%201.000');
   assert.equal(enlaceWhatsApp('', 'Hola'), 'https://wa.me/?text=Hola');
+});
+
+test('el detalle de la seña dice que se señó y cuando, lo entregado y lo que resta', () => {
+  const mensaje = mensajeSena(
+    {
+      nombre: 'Lucia',
+      items: [{ descripcion: '14 128GB Negro (bat. 90%)', cantidad: 1, precioTotalArs: 700000, fecha: '2026-10-18T15:00:00Z' }],
+      totalArs: 700000,
+      pagos: [{ fecha: '2026-10-18T15:00:00Z', ars: 200000 }],
+      saldoArs: 500000,
+    },
+    new Date('2026-11-30T15:00:00Z')
+  );
+  assert.equal(
+    mensaje,
+    [
+      'Hola Lucia! Te paso el detalle de tu seña en Montech al 30/11/2026:',
+      '',
+      '*Equipo señado:*',
+      '- 14 128GB Negro (bat. 90%): $ 700.000 (señado el 18/10/2026)',
+      '',
+      '*Seña entregada:*',
+      '- 18/10/2026: $ 200.000',
+      '',
+      '*Resta pagar: $ 500.000*',
+    ].join('\n')
+  );
+});
+
+test('la seña con varios pagos suma lo entregado y avisa si ya esta todo pagado', () => {
+  const mensaje = mensajeSena({
+    nombre: 'Ana',
+    items: [{ descripcion: 'Funda', cantidad: 2, precioTotalArs: 20000, fecha: null }],
+    totalArs: 20000,
+    pagos: [{ fecha: null, ars: 5000 }, { fecha: null, ars: 15000 }],
+    saldoArs: 0,
+  });
+  assert.match(mensaje, /\*Equipos señados:\*\n- 2 x Funda: \$ 20\.000\nTotal: \$ 20\.000/);
+  assert.match(mensaje, /Total entregado: \$ 20\.000/);
+  assert.match(mensaje, /\*Ya está todo pagado\.\*$/);
 });
