@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import FirmaLambda from './FirmaLambda';
 import SimuladorTarjeta from './SimuladorTarjeta';
-import { AvisoCatalogo, InfoAlPie } from './BloquesCatalogo';
+import { AvisoCatalogo, GruposWhatsApp, InfoAlPie } from './BloquesCatalogo';
 import { leerInfoCatalogo } from './infoCatalogo';
 
 // Normaliza texto para comparar: quita caracteres raros, espacios repetidos y pasa a mayusculas
@@ -467,6 +467,7 @@ function Catalogo() {
       </div>
 
       <AvisoCatalogo texto={info.aviso} />
+      <GruposWhatsApp grupos={info.grupos} />
 
       {/* PESTAÑAS */}
       <div className="flex gap-2 mb-2">
@@ -724,7 +725,7 @@ function Catalogo() {
         Cotizacion de referencia USD: ${cotizacion.toLocaleString('es-AR')}
       </div>
 
-      <InfoAlPie bloques={info.bloques} grupos={info.grupos} />
+      <InfoAlPie bloques={info.bloques} />
 
       <div className="mt-auto pt-6 pb-2 flex flex-col items-center w-full">
         <a
