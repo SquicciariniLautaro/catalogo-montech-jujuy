@@ -65,6 +65,39 @@ export function mensajeCuenta({ nombre, items, totalArs, creditoArs, saldoArs },
   return lineas.join('\n');
 }
 
+// Detalle de una seña para el cliente: que equipos señó y cuando, cuanto entregó (cada pago con
+// su fecha) y cuanto le queda por pagar.
+// sena: { nombre, items: [{ descripcion, cantidad, precioTotalArs, fecha }],
+//         totalArs, pagos: [{ fecha, ars }] (lo que entrego), aplicadoArs (parte de esos pagos que ya se
+//         uso en equipos que retiro), saldoArs (lo que le queda por pagar; negativo si tiene a favor) }
+export function mensajeSena({ nombre, items, totalArs, pagos, aplicadoArs = 0, saldoArs }, fecha = new Date()) {
+  const dia = (f) => (f ? new Date(f).toLocaleDateString('es-AR') : '');
+  const lineas = ['Hola ' + nombre + '! Te paso el detalle de tu seña en Montech al ' + fecha.toLocaleDateString('es-AR') + ':', ''];
+  if (items.length > 0) {
+    lineas.push(items.length > 1 || items[0].cantidad > 1 ? '*Equipos señados:*' : '*Equipo señado:*');
+    items.forEach((it) => {
+      lineas.push(
+        '- ' + (it.cantidad > 1 ? it.cantidad + ' x ' : '') + it.descripcion + ': ' + pesos(it.precioTotalArs) +
+          (it.fecha ? ' (señado el ' + dia(it.fecha) + ')' : '')
+      );
+    });
+    if (items.length > 1 || items[0].cantidad > 1) lineas.push('Total: ' + pesos(totalArs));
+  }
+  const entregas = pagos.filter((p) => Math.round(p.ars) > 0);
+  if (entregas.length > 0) {
+    lineas.push('');
+    lineas.push('*Seña entregada:*');
+    entregas.forEach((p) => lineas.push('- ' + (p.fecha ? dia(p.fecha) + ': ' : '') + pesos(p.ars)));
+    if (entregas.length > 1) lineas.push('Total entregado: ' + pesos(entregas.reduce((acc, p) => acc + p.ars, 0)));
+    if (Math.round(aplicadoArs) > 0) lineas.push('Ya usado en equipos que retiraste: - ' + pesos(aplicadoArs));
+  }
+  lineas.push('');
+  if (saldoArs <= -0.5) lineas.push('*Saldo a tu favor: ' + pesos(-saldoArs) + '*');
+  else if (saldoArs < 0.5) lineas.push('*Ya está todo pagado.*');
+  else lineas.push('*Resta pagar: ' + pesos(saldoArs) + '*');
+  return lineas.join('\n');
+}
+
 // Sin numero reconocido, WhatsApp abre igual y deja elegir el chat
 export function enlaceWhatsApp(numero, mensaje) {
   return 'https://wa.me/' + (numero || '') + '?text=' + encodeURIComponent(mensaje);
