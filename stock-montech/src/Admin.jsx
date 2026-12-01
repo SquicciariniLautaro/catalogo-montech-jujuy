@@ -347,7 +347,7 @@ const CUENTAS = {
     asignadas: ' unidad(es) entregada(s) a ',
     unidadesTotales: 'Unidades en la calle',
     explicacion:
-      'Equipos entregados a consignacion. No aparecen en el catalogo publico ni se pueden vender desde el stock: ahi figuran como "Revendedores" en su lote. Cuando un revendedor paga un equipo, tocas "Pagado" y pasa al historial de ventas. Para entregar equipos, usa Opciones y luego "Al carrito revendedor" en el stock.',
+      'Equipos entregados a consignacion. No aparecen en el catalogo publico (salvo que marques "Mostrar en el catálogo") ni se pueden vender desde el stock: ahi figuran como "Revendedores" en su lote. Cuando un revendedor paga un equipo, tocas "Pagado" y pasa al historial de ventas. Para entregar equipos, usa Opciones y luego "Al carrito revendedor" en el stock.',
     sinCuentas: 'Todavia no hay revendedores. Agrega uno con el boton de arriba o entregale equipos desde el carrito.',
     enSuPoder: ' unidad(es) en su poder',
     sinEquipos: 'Sin equipos en su poder.',
@@ -392,9 +392,13 @@ const CUENTAS = {
 
 // Columnas que la base puede no tener todavia (se agregaron despues): si faltan, se guarda el
 // resto. precio_revendedor_ars es el precio en pesos acordado al entregar un equipo a una cuenta.
-const COLUMNAS_OPCIONALES = ['cotizacion_venta', 'cotizacion_costo', 'permuta_usd', 'cuenta_venta', 'precio_revendedor_ars'];
-// Datos de una entrega a revendedor o sena, que se borran cuando la unidad vuelve al local
-const SIN_CUENTA = { revendedor: null, precio_revendedor: null, precio_revendedor_ars: null, fecha_revendedor: null };
+const COLUMNAS_OPCIONALES = ['cotizacion_venta', 'cotizacion_costo', 'permuta_usd', 'cuenta_venta', 'precio_revendedor_ars', 'mostrar_catalogo'];
+// Datos de una entrega a revendedor o sena, que se borran cuando la unidad vuelve al local.
+// mostrar_catalogo: el equipo lo tiene un revendedor pero igual se muestra en el catalogo publico
+// (sql/mostrar-revendedores.sql); vuelve a false cuando el equipo vuelve o se entrega de nuevo.
+const SIN_CUENTA = { revendedor: null, precio_revendedor: null, precio_revendedor_ars: null, fecha_revendedor: null, mostrar_catalogo: false };
+const MENSAJE_FALTA_MOSTRAR =
+  'Para mostrar en el catalogo los equipos de los revendedores hay que actualizar la base de datos (correr sql/mostrar-revendedores.sql).';
 // Diferencia en pesos que se toma como cero (redondeos)
 const MEDIO_PESO = 0.5;
 const AVISO_SIN_PRECIO_FIJO =
@@ -747,7 +751,7 @@ const agruparFamilias = (lista, obtenerNombre) => {
 
 // Cuantas unidades de un lote (o de una familia) no estan en el local: las tienen los
 // revendedores o estan senadas. Texto oscuro sobre fondo claro para que se lea en cualquier navegador.
-function UnidadesFuera({ revendedores, senas, className = '' }) {
+function UnidadesFuera({ revendedores, senas, mostrados = 0, className = '' }) {
   if (!revendedores && !senas) return null;
   const clase = 'px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ';
   return (
@@ -757,12 +761,44 @@ function UnidadesFuera({ revendedores, senas, className = '' }) {
           Revendedores: {revendedores}
         </span>
       )}
+      {mostrados > 0 && (
+        <span className={clase + 'border-green-200 bg-green-50 text-green-700'} title="Unidades de los revendedores que igual se ven en el catalogo publico">
+          En catálogo: {mostrados}
+        </span>
+      )}
       {senas > 0 && (
         <span className={clase + 'border-amber-200 bg-amber-50 text-amber-700'} title="Unidades de este lote que estan señadas">
           Señas: {senas}
         </span>
       )}
     </span>
+  );
+}
+
+// Interruptor para mostrar en el catalogo publico los equipos que tiene un revendedor, sin
+// sacarlos de su cuenta. mostrados/total: cuantas unidades de las que tienen se ven hoy.
+function InterruptorCatalogo({ mostrados, total, onCambiar, deshabilitado, className = '' }) {
+  if (!total) return null;
+  const todos = mostrados >= total;
+  return (
+    <label
+      className={
+        'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold cursor-pointer select-none transition ' +
+        (mostrados > 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50') +
+        ' ' + className
+      }
+      title="El equipo sigue en la cuenta del revendedor, pero se ve en el catalogo para venderlo"
+    >
+      <input
+        type="checkbox"
+        checked={todos}
+        ref={(el) => el && (el.indeterminate = mostrados > 0 && !todos)}
+        disabled={deshabilitado}
+        onChange={() => onCambiar(!todos)}
+        className="w-4 h-4 accent-green-600"
+      />
+      Mostrar en el catálogo{total > 1 ? ' (' + mostrados + ' de ' + total + ')' : ''}
+    </label>
   );
 }
 
@@ -795,14 +831,14 @@ function EncabezadoFamilia({ familia, abierta, cot, onAlternar }) {
 
 // Fila de stock. En celulares es un renglon compacto que se abre al tocarlo para ver los
 // precios y las acciones; en escritorio es una fila de tres columnas siempre visible.
-function FilaStock({ item, titulo, subtitulo, cot, cotCosto, onOpciones }) {
+function FilaStock({ item, titulo, subtitulo, cot, cotCosto, onOpciones, onMostrar, guardando }) {
   const [abierto, setAbierto] = useState(false);
   // Lote sin unidades en el local: todas las tienen los revendedores o estan senadas
   const sinStock = item.cantidad === 0;
   const claseCantidad =
     'shrink-0 px-2 py-0.5 rounded text-xs font-bold shadow-sm ' +
     (sinStock ? 'bg-gray-200 text-gray-700 border border-gray-300' : 'bg-blue-600 text-white');
-  const fuera = item.fuera || { revendedor: 0, sena: 0 };
+  const fuera = item.fuera || { revendedor: 0, sena: 0, mostrados: 0 };
   // Costo en pesos por unidad, cada compra a su dolar
   const unidades = item.unidades || [];
   const costoArsUnidad = unidades.length > 0 ? costoEnPesos(unidades, cotCosto) / unidades.length : item.costo_usd * cotCosto;
@@ -824,7 +860,7 @@ function FilaStock({ item, titulo, subtitulo, cot, cotCosto, onOpciones }) {
           <span className="block truncate text-[11px] font-medium text-gray-500">
             {[item.color, ...subtitulo].filter(Boolean).join(' - ')}
           </span>
-          <UnidadesFuera revendedores={fuera.revendedor} senas={fuera.sena} className="mt-1" />
+          <UnidadesFuera revendedores={fuera.revendedor} senas={fuera.sena} mostrados={fuera.mostrados} className="mt-1" />
         </span>
         <span className="shrink-0 text-right">
           <span className="block text-sm font-bold text-gray-800">$ {fmt(Math.round(item.precio_usd * cot))}</span>
@@ -852,7 +888,7 @@ function FilaStock({ item, titulo, subtitulo, cot, cotCosto, onOpciones }) {
               <span key={dato} className="break-words min-w-0">{dato}</span>
             ))}
           </div>
-          <UnidadesFuera revendedores={fuera.revendedor} senas={fuera.sena} className="mt-1.5" />
+          <UnidadesFuera revendedores={fuera.revendedor} senas={fuera.sena} mostrados={fuera.mostrados} className="mt-1.5" />
         </div>
         <div className="grid grid-cols-3 gap-2 bg-gray-50 md:bg-transparent rounded-lg p-2 md:p-0">
           <DatoStock
@@ -875,6 +911,15 @@ function FilaStock({ item, titulo, subtitulo, cot, cotCosto, onOpciones }) {
           )}
         </div>
         <div className="md:text-right">
+          {fuera.revendedor > 0 && onMostrar && (
+            <InterruptorCatalogo
+              mostrados={fuera.mostrados}
+              total={fuera.revendedor}
+              onCambiar={onMostrar}
+              deshabilitado={guardando}
+              className="mb-2 w-full md:w-auto justify-center"
+            />
+          )}
           {sinStock && <span className="block mb-1 text-[10px] font-bold text-gray-500 leading-tight">Sin unidades en el local</span>}
           <button
             onClick={onOpciones}
@@ -1954,9 +1999,10 @@ function Admin() {
       g.costoTotalUsd += cot ? ((Number(u.costo_usd) || 0) * dolarDeUnidad(u, cotCosto)) / cot : Number(u.costo_usd) || 0;
       const kl = [u.tabla, u.tabla === 'celulares' ? claveCelular(u) : claveAccesorio(u), Math.round(precioArs * 100), tienePrecioFijo(u), diaEntrega(u)].join('|');
       if (!g.lotes[kl]) {
-        g.lotes[kl] = { ...u, cuenta, cantidad: 0, ids: [], precioUnidad: precio, precioTotal: 0, precioUnidadArs: precioArs, precioTotalArs: 0, fijo: tienePrecioFijo(u) };
+        g.lotes[kl] = { ...u, cuenta, cantidad: 0, ids: [], mostrados: 0, precioUnidad: precio, precioTotal: 0, precioUnidadArs: precioArs, precioTotalArs: 0, fijo: tienePrecioFijo(u) };
       }
       g.lotes[kl].cantidad += 1;
+      if (u.mostrar_catalogo) g.lotes[kl].mostrados += 1;
       g.lotes[kl].ids.push(u.id);
       g.lotes[kl].precioTotal += precio;
       g.lotes[kl].precioTotalArs += precioArs;
@@ -2292,6 +2338,7 @@ function Admin() {
       const { error, omitidas } = await actualizarUnidades(item.tabla, item.lote.ids.slice(0, item.cantidad), {
         estado: CUENTAS[cuenta].estado,
         revendedor: nombre,
+        mostrar_catalogo: false,
         precio_revendedor: redondear(item.precioArs / cot),
         precio_revendedor_ars: redondear(item.precioArs),
         fecha_revendedor: fecha,
@@ -2612,6 +2659,20 @@ function Admin() {
         },
       ],
     });
+
+  // Muestra (o deja de mostrar) en el catalogo publico equipos que tiene un revendedor. Siguen en
+  // su cuenta: lo que debe y el stock del panel no cambian. Se ve igual desde Revendedores y desde
+  // el stock, porque es el mismo dato de cada unidad.
+  async function mostrarEnCatalogo(tabla, ids, valor) {
+    if (!ids || ids.length === 0) return;
+    const { error } = await porTandas(ids, (tanda) => supabase.from(tabla).update({ mostrar_catalogo: valor }).in('id', tanda));
+    if (error) {
+      toast.error(/mostrar_catalogo/.test(error.message) ? MENSAJE_FALTA_MOSTRAR : 'No se pudo cambiar: ' + error.message, { duration: 7000 });
+      return;
+    }
+    toast.success(valor ? 'Ya se ve en el catalogo (sigue en la cuenta del revendedor)' : 'Ya no se ve en el catalogo');
+    cargarDatos(false);
+  }
 
   // El revendedor devuelve el equipo (o se cancela la sena): vuelve al stock. Si en el local
   // quedan unidades de ese mismo lote, toma su precio actual, para que al juntarse no cambie el
@@ -3108,14 +3169,19 @@ function Admin() {
   // Suma a cada lote cuantas de sus unidades tienen los revendedores o estan senadas, y agrega
   // (con 0 unidades) los lotes que ya no tienen ninguna en el local. Asi el stock muestra que
   // esos equipos existen aunque no se puedan vender directamente.
+  const resumenFuera = (f) => ({ revendedor: f.revendedor, sena: f.sena, idsRevendedor: f.idsRevendedor, mostrados: f.mostrados });
   const conUnidadesFuera = (stock, tabla, claveFn, ordenar) => {
     const fuera = {};
     const contar = (unidades, campo) =>
       unidades.forEach((u) => {
         if (u.tabla !== tabla) return;
         const k = claveFn(u);
-        if (!fuera[k]) fuera[k] = { muestra: u, ids: [], unidades: [], revendedor: 0, sena: 0, costoTotal: 0, precioTotal: 0 };
+        if (!fuera[k]) fuera[k] = { muestra: u, ids: [], idsRevendedor: [], mostrados: 0, unidades: [], revendedor: 0, sena: 0, costoTotal: 0, precioTotal: 0 };
         fuera[k].ids.push(u.id);
+        if (campo === 'revendedor') {
+          fuera[k].idsRevendedor.push(u.id);
+          if (u.mostrar_catalogo) fuera[k].mostrados += 1;
+        }
         fuera[k].unidades.push(datosDeCompra(u));
         fuera[k][campo] += 1;
         fuera[k].costoTotal += Number(u.costo_usd) || 0;
@@ -3128,7 +3194,7 @@ function Admin() {
     const lotes = stock.map((lote) => {
       const k = claveFn(lote);
       enLocal.add(k);
-      return fuera[k] ? { ...lote, fuera: { revendedor: fuera[k].revendedor, sena: fuera[k].sena } } : lote;
+      return fuera[k] ? { ...lote, fuera: resumenFuera(fuera[k]) } : lote;
     });
     const sinUnidades = Object.entries(fuera)
       .filter(([k]) => !enLocal.has(k))
@@ -3144,7 +3210,7 @@ function Admin() {
           promediado: false,
           costo_usd: redondear(f.costoTotal / total),
           precio_usd: redondear(f.precioTotal / total),
-          fuera: { revendedor: f.revendedor, sena: f.sena },
+          fuera: resumenFuera(f),
         };
       });
     return sinUnidades.length > 0 ? ordenar([...lotes, ...sinUnidades]) : lotes;
@@ -3603,6 +3669,8 @@ function Admin() {
                       cot={cot}
                       cotCosto={cotCosto}
                       onOpciones={(e) => abrirMenu(e, celu, 'celulares')}
+                      onMostrar={(valor) => conBloqueo(mostrarEnCatalogo)('celulares', celu.fuera.idsRevendedor, valor)}
+                      guardando={guardando}
                     />
                   )
                 )}
@@ -3740,6 +3808,8 @@ function Admin() {
                       cot={cot}
                       cotCosto={cotCosto}
                       onOpciones={(e) => abrirMenu(e, acc, 'accesorios')}
+                      onMostrar={(valor) => conBloqueo(mostrarEnCatalogo)('accesorios', acc.fuera.idsRevendedor, valor)}
+                      guardando={guardando}
                     />
                   )
                 )}
@@ -3993,6 +4063,16 @@ function Admin() {
                           <p className="mt-1 text-[11px] font-semibold text-purple-700">
                             {textosTab.desde}{diaEntrega(lote)} (hace {diasDesde(lote.fecha_revendedor)} dia(s))
                           </p>
+                        )}
+                        {/* Solo los revendedores: lo señado ya es de un cliente */}
+                        {cuentaTab === 'revendedor' && (
+                          <InterruptorCatalogo
+                            mostrados={lote.mostrados}
+                            total={lote.cantidad}
+                            onCambiar={(valor) => conBloqueo(mostrarEnCatalogo)(lote.tabla, lote.ids, valor)}
+                            deshabilitado={guardando}
+                            className="mt-2"
+                          />
                         )}
                       </div>
                       <div className="text-sm font-bold text-gray-800 md:text-right md:w-44">

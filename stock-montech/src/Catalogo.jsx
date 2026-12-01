@@ -218,9 +218,19 @@ const armarFilasConSeparador = (lista, obtenerFamilia, obtenerEtiqueta, obtenerS
   return filas;
 };
 
-// El catalogo muestra solo lo que esta en el local para vender: lo entregado a revendedores
-// y lo senado no aparece. Se piden solo las columnas publicas: el costo nunca viaja al navegador.
+// El catalogo muestra lo que esta en el local para vender y, ademas, los equipos que tiene un
+// revendedor y el dueno marco "Mostrar en el catalogo" (siguen en la cuenta del revendedor). Lo
+// senado no aparece. Se piden solo las columnas publicas: el costo nunca viaja al navegador.
 const ESTADO_CATALOGO = 'disponible';
+const FILTRO_CATALOGO = 'estado.eq.disponible,and(estado.eq.revendedor,mostrar_catalogo.is.true)';
+
+// Si la base todavia no tiene la columna mostrar_catalogo (sql/mostrar-revendedores.sql), se
+// muestra solo lo disponible, como antes
+async function traerPublicos(tabla, columnas) {
+  const conRevendedores = await traerTodo(() => supabase.from(tabla).select(columnas).or(FILTRO_CATALOGO).order('id'));
+  if (!conRevendedores.error) return conRevendedores;
+  return traerTodo(() => supabase.from(tabla).select(columnas).eq('estado', ESTADO_CATALOGO).order('id'));
+}
 
 function Catalogo() {
   const [celularesAgrupados, setCelularesAgrupados] = useState([]);
@@ -273,17 +283,13 @@ function Catalogo() {
           setEscalas(mapa);
         }
 
-        const { data: celularesData, error: errorCelulares } = await traerTodo(() =>
-          supabase.from('celulares').select('id,modelo,capacidad,color,bateria,precio_usd,detalles').eq('estado', ESTADO_CATALOGO).order('id')
-        );
+        const { data: celularesData, error: errorCelulares } = await traerPublicos('celulares', 'id,modelo,capacidad,color,bateria,precio_usd,detalles');
 
         if (celularesData) {
           setCelularesAgrupados(ordenarPorPrecio(agruparCatalogo(celularesData, claveCelular), (x) => familiaDeModelo(x.modelo), compararCelulares, (x) => marcaDeModelo(x.modelo)));
         }
 
-        const { data: accesoriosData, error: errorAccesorios } = await traerTodo(() =>
-          supabase.from('accesorios').select('id,tipo,modelo,color,precio_usd,detalles').eq('estado', ESTADO_CATALOGO).order('id')
-        );
+        const { data: accesoriosData, error: errorAccesorios } = await traerPublicos('accesorios', 'id,tipo,modelo,color,precio_usd,detalles');
         if (errorCelulares || errorAccesorios) setHuboError(true);
 
         if (accesoriosData) {

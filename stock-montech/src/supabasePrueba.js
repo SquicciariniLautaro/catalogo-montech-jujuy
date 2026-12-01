@@ -11,7 +11,7 @@ const masSegundos = (iso, s) => new Date(new Date(iso).getTime() + s * 1000).toI
 const celular = (id, modelo, estado, extra = {}) => ({
   id, modelo, capacidad: '128GB', color: 'Negro', bateria: 90, detalles: '', costo_usd: usd(400000), precio_usd: usd(500000),
   estado, fecha_venta: null, cotizacion_venta: null, cotizacion_costo: null, permuta_usd: null, cuenta_venta: null,
-  revendedor: null, precio_revendedor: null, precio_revendedor_ars: null, fecha_revendedor: null, promediado: false, ...extra,
+  revendedor: null, precio_revendedor: null, precio_revendedor_ars: null, fecha_revendedor: null, promediado: false, mostrar_catalogo: false, ...extra,
 });
 const pago = (id, revendedor, ars, fecha, aplicado = false) => ({ id, revendedor, monto_ars: ars, cotizacion: COT, monto_usd: usd(ars), fecha, aplicado });
 
@@ -32,7 +32,8 @@ const tablas = {
       cuenta_venta: 'revendedor', revendedor: 'Federico', precio_revendedor: usd(760000), fecha_revendedor: dia(3),
     }),
     // Juan: tiene dos equipos y entrego 300 mil
-    celular(6, '13 PRO', 'revendedor', { revendedor: 'Juan', precio_revendedor: usd(500000), fecha_revendedor: dia(10) }),
+    // Juan lo llevo para mostrar, pero el dueno lo dejo visible en el catalogo
+    celular(6, '13 PRO', 'revendedor', { revendedor: 'Juan', precio_revendedor: usd(500000), fecha_revendedor: dia(10), mostrar_catalogo: true }),
     celular(7, '14', 'revendedor', { revendedor: 'Juan', precio_revendedor: usd(700000), fecha_revendedor: dia(10), costo_usd: usd(550000) }),
     // Martin: debia 500 mil, entrego 600 mil; la version anterior anoto los 100 mil que sobraron como pago nuevo
     celular(8, '13 PRO', 'vendido', {
@@ -117,6 +118,42 @@ class Consulta {
   }
   in(campo, valores) {
     this.filtros.push((f) => valores.includes(f[campo]));
+    return this;
+  }
+  // Solo lo que usa el catalogo: condiciones campo.eq.valor / campo.is.true|false|null separadas
+  // por comas (o), con grupos and(...)
+  or(filtro) {
+    const condicion = (texto) => {
+      const [campo, op, ...resto] = texto.split('.');
+      const valor = resto.join('.');
+      if (op === 'is') return (f) => (f[campo] ?? null) === { true: true, false: false, null: null }[valor];
+      return (f) => String(f[campo]) === valor;
+    };
+    const partes = (texto) => {
+      const lista = [];
+      let nivel = 0;
+      let actual = '';
+      for (const c of texto) {
+        if (c === ',' && nivel === 0) {
+          lista.push(actual);
+          actual = '';
+          continue;
+        }
+        if (c === '(') nivel += 1;
+        if (c === ')') nivel -= 1;
+        actual += c;
+      }
+      return [...lista, actual];
+    };
+    const armar = (texto) => {
+      if (texto.startsWith('and(')) {
+        const conds = partes(texto.slice(4, -1)).map(armar);
+        return (f) => conds.every((fn) => fn(f));
+      }
+      return condicion(texto);
+    };
+    const opciones = partes(filtro).map(armar);
+    this.filtros.push((f) => opciones.some((fn) => fn(f)));
     return this;
   }
   not(campo, operador, lista) {
