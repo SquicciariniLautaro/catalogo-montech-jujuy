@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PLANES_POR_DEFECTO, armarPlanes, leerPorcentaje, calcularPlan, textoPlan, textoParaCopiar, mensajeConsultaCuotas,
+  PLANES_POR_DEFECTO, armarPlanes, leerPorcentaje, calcularPlan, textoPlan, textoParaCopiar, mensajeConsultaCuotas, AVISO_CUOTAS,
 } from '../src/cuotas.js';
 
 test('da lo mismo que el Excel con un precio de $ 540.000', () => {
@@ -74,4 +74,19 @@ test('lo que recibe el local: el total menos la comision de la tarjeta, sobre el
   // Sin comision cargada no se calcula
   assert.equal(calcularPlan(100000, { cuotas: 3, interes: 20, comision: null }).recibe, null);
   assert.equal(armarPlanes([{ cuotas: 3, interes: 20, comision: '12.5', visible: true }])[1].comision, 12.5);
+});
+
+test('con entrega en efectivo las cuotas salen sobre lo que queda y el texto lo aclara', () => {
+  const planes = [{ cuotas: 3, interes: 20, visible: true }];
+  assert.equal(
+    textoParaCopiar(1000000, planes, { entrega: 300000 }),
+    ['Precio: $ 1.000.000', 'Entregando $ 300.000 en efectivo, el resto ($ 700.000) con tarjeta:', '', '3 cuotas de $ 280.000', '', AVISO_CUOTAS].join('\n')
+  );
+  assert.equal(
+    textoParaCopiar(1000000, planes, { entrega: 300000, producto: '13 PRO 128GB - Negro' }).split('\n')[0],
+    '13 PRO 128GB - Negro: $ 1.000.000'
+  );
+  assert.equal(textoParaCopiar(500000, planes, { entrega: 600000 }), 'Precio: $ 500.000\nEntregando $ 500.000 en efectivo queda pagado.');
+  // Sin entrega ni equipo, el texto de siempre
+  assert.equal(textoParaCopiar(1000000, planes), ['3 cuotas de $ 400.000', '', AVISO_CUOTAS].join('\n'));
 });

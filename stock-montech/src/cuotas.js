@@ -65,10 +65,20 @@ export const pesos = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es
 
 export const textoPlan = (p) => p.cuotas + (p.cuotas === 1 ? ' cuota de ' : ' cuotas de ') + pesos(p.cuota);
 
-// El texto que se copia para mandarle al cliente: un renglon por plan visible y el aviso
-export function textoParaCopiar(monto, planes) {
-  const lineas = planes.filter((p) => p.visible).map((p) => textoPlan(calcularPlan(monto, p)));
-  return [...lineas, '', AVISO_CUOTAS].join('\n');
+// El texto que se copia para mandarle al cliente: un renglon por plan visible y el aviso.
+// Con entrega en efectivo las cuotas se calculan sobre lo que queda (precio - entrega) y arriba se
+// aclara cuanto entrega. producto: el equipo elegido del stock ('' si se escribio el precio a mano).
+export function textoParaCopiar(precio, planes, { entrega = 0, producto = '' } = {}) {
+  const total = Math.round(Number(precio) || 0);
+  const efectivo = Math.max(0, Math.min(Math.round(Number(entrega) || 0), total));
+  const resto = total - efectivo;
+  const encabezado = [];
+  if (producto) encabezado.push(producto + ': ' + pesos(total));
+  else if (efectivo > 0) encabezado.push('Precio: ' + pesos(total));
+  if (efectivo > 0 && resto <= 0) return [...encabezado, 'Entregando ' + pesos(efectivo) + ' en efectivo queda pagado.'].join('\n');
+  if (efectivo > 0) encabezado.push('Entregando ' + pesos(efectivo) + ' en efectivo, el resto (' + pesos(resto) + ') con tarjeta:');
+  const lineas = planes.filter((p) => p.visible).map((p) => textoPlan(calcularPlan(resto, p)));
+  return [...encabezado, ...(encabezado.length > 0 ? [''] : []), ...lineas, '', AVISO_CUOTAS].join('\n');
 }
 
 // Mensaje de WhatsApp del catalogo (lo escribe el cliente, asi que no lleva el total con tarjeta,

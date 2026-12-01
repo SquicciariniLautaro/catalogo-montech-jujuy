@@ -942,11 +942,13 @@ const comisionMala = (texto) => {
 const huellaPlanes = (lista) =>
   JSON.stringify(lista.map((p) => [p.cuotas, leerPorcentaje(p.interes), comisionDe(p.comision), p.visible]));
 
-function PestanaTarjeta({ conBloqueo, guardando }) {
+function PestanaTarjeta({ conBloqueo, guardando, celulares, cot }) {
   const [planes, setPlanes] = useState(null); // [{ cuotas, interes (texto), comision (texto), visible }]
   const [guardado, setGuardado] = useState(''); // planes tal cual estan en la base, para saber si hay cambios
   const [faltaTabla, setFaltaTabla] = useState(false);
   const [precio, setPrecio] = useState('');
+  const [entrega, setEntrega] = useState(''); // lo que el cliente entrega en efectivo
+  const [eleccion, setEleccion] = useState(''); // celular del stock elegido (su primer id) o ''
 
   const cargar = (filas) => {
     const lista = planesParaEditar(filas);
@@ -969,7 +971,19 @@ function PestanaTarjeta({ conBloqueo, guardando }) {
 
   if (!planes) return <p className="text-center p-8 text-gray-500">Cargando...</p>;
 
-  const monto = parseFloat(precio) || 0;
+  const precioTotal = parseFloat(precio) || 0;
+  const efectivo = Math.min(parseFloat(entrega) || 0, precioTotal);
+  // Las cuotas se calculan sobre lo que queda despues del efectivo
+  const monto = precioTotal - efectivo;
+  const celu = eleccion ? celulares.find((c) => String(c.ids[0]) === eleccion) : null;
+  const nombreCelu = (c) =>
+    [c.modelo + ' ' + (c.capacidad || ''), c.color, c.bateria ? 'bat. ' + c.bateria + '%' : ''].filter(Boolean).join(' - ').replace(/\s+/g, ' ');
+  const opcionesTexto = { entrega: efectivo, producto: celu ? nombreCelu(celu) : '' };
+  const elegirCelular = (valor) => {
+    setEleccion(valor);
+    const c = celulares.find((x) => String(x.ids[0]) === valor);
+    if (c) setPrecio(String(Math.round(Number(c.precio_usd) * cot)));
+  };
   const invalidos = planes.filter((p) => Number.isNaN(leerPorcentaje(p.interes)) || comisionMala(p.comision));
   // Un interes mal escrito no entra en el texto para copiar
   const planesNumericos = planes.map((p) => ({ ...p, interes: leerPorcentaje(p.interes) || 0, visible: p.visible && !Number.isNaN(leerPorcentaje(p.interes)) }));
@@ -997,7 +1011,7 @@ function PestanaTarjeta({ conBloqueo, guardando }) {
   }
 
   async function copiar() {
-    const texto = textoParaCopiar(monto, planesNumericos);
+    const texto = textoParaCopiar(precioTotal, planesNumericos, opcionesTexto);
     try {
       await navigator.clipboard.writeText(texto);
       toast.success('Texto copiado');
@@ -1013,8 +1027,9 @@ function PestanaTarjeta({ conBloqueo, guardando }) {
         <div>
           <h2 className="text-lg font-black text-gray-900">Simulador de cuotas con tarjeta</h2>
           <p className="text-xs font-medium text-gray-500">
-            Escribi el precio a cobrar y te da el valor de cada cuota, el total y lo que te queda despues de lo que te cobra la
-            tarjeta. Lo que le cobras al cliente y "Mostrar" son lo que ve en el catalogo (pestaña "Con tarjeta"); lo que te cobra
+            Escribi el precio a cobrar (o elegi el celular del stock) y te da el valor de cada cuota, el total y lo que te queda
+            despues de lo que te cobra la tarjeta. Si el cliente entrega algo en efectivo, cargalo y las cuotas se calculan sobre
+            lo que queda. Lo que le cobras al cliente y "Mostrar" son lo que ve en el catalogo (pestaña "Con tarjeta"); lo que te cobra
             la tarjeta y lo que te queda lo ves solo vos. Cambialos y toca Guardar.
           </p>
         </div>
@@ -1026,10 +1041,45 @@ function PestanaTarjeta({ conBloqueo, guardando }) {
           </p>
         )}
 
-        <label className="block max-w-xs text-xs font-bold text-gray-600">
-          Precio a cobrar (ARS)
-          <InputPesos value={precio} onChange={setPrecio} placeholder="Ej: 540.000" className={claseInput + ' mt-1 text-lg font-bold'} />
+        <label className="block text-xs font-bold text-gray-600">
+          Celular del stock <span className="font-medium text-gray-400">(opcional: completa el precio)</span>
+          <select value={eleccion} onChange={(e) => elegirCelular(e.target.value)} className={claseInput + ' mt-1 text-base md:text-sm font-semibold'}>
+            <option value="">Escribir el precio a mano</option>
+            {celulares.map((c) => (
+              <option key={c.ids[0]} value={String(c.ids[0])}>
+                {nombreCelu(c)} - ARS $ {fmt(Math.round(Number(c.precio_usd) * cot))}
+              </option>
+            ))}
+          </select>
         </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg">
+          <label className="block text-xs font-bold text-gray-600">
+            Entrega en efectivo (ARS) <span className="font-medium text-gray-400">(opcional)</span>
+            <InputPesos value={entrega} onChange={setEntrega} placeholder="Ej: 300.000" className={claseInput + ' mt-1 text-lg font-bold'} />
+          </label>
+          <label className="block text-xs font-bold text-gray-600">
+            Precio a cobrar (ARS)
+            <InputPesos value={precio} onChange={setPrecio} placeholder="Ej: 540.000" className={claseInput + ' mt-1 text-lg font-bold'} />
+          </label>
+        </div>
+
+        {efectivo > 0 && precioTotal > 0 && (
+          <div className="max-w-lg text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-2.5 space-y-0.5">
+            <div className="flex justify-between gap-3">
+              <span>Precio</span>
+              <span className="font-bold">ARS $ {fmt(Math.round(precioTotal))}</span>
+            </div>
+            <div className="flex justify-between gap-3">
+              <span>Entrega en efectivo</span>
+              <span className="font-bold">- ARS $ {fmt(Math.round(efectivo))}</span>
+            </div>
+            <div className="flex justify-between gap-3 border-t border-gray-200 pt-1">
+              <span className="font-bold">Queda para la tarjeta</span>
+              <span className="font-black text-gray-900">ARS $ {fmt(Math.round(monto))}</span>
+            </div>
+          </div>
+        )}
 
         <div>
           <div className="grid grid-cols-[2.5rem_1fr_1fr_3.25rem] gap-x-2 text-[10px] font-bold uppercase tracking-wide text-gray-500 pb-1 border-b border-gray-200 leading-tight">
@@ -1128,10 +1178,10 @@ function PestanaTarjeta({ conBloqueo, guardando }) {
 
       <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-gray-200 max-w-2xl">
         <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Texto para mandarle al cliente</p>
-        {monto > 0 ? (
+        {precioTotal > 0 ? (
           <Fragment>
             <pre className="whitespace-pre-wrap font-sans text-sm font-semibold text-gray-900 bg-blue-50 border border-blue-200 rounded-lg p-3">
-              {textoParaCopiar(monto, planesNumericos)}
+              {textoParaCopiar(precioTotal, planesNumericos, opcionesTexto)}
             </pre>
             <button
               type="button"
@@ -3986,7 +4036,7 @@ function Admin() {
         )}
 
         {/* ===================== TAB VENTAS ===================== */}
-        {activeTab === 'tarjeta' && <PestanaTarjeta conBloqueo={conBloqueo} guardando={guardando} />}
+        {activeTab === 'tarjeta' && <PestanaTarjeta conBloqueo={conBloqueo} guardando={guardando} celulares={stockCelulares} cot={cot} />}
         {activeTab === 'catalogo' && <PestanaCatalogo conBloqueo={conBloqueo} guardando={guardando} />}
 
         {activeTab === 'ventas' && (
