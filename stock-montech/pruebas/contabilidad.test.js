@@ -239,3 +239,26 @@ test('margen promedio: no cambia la plata ni la ganancia de Ventas', () => {
   cerca(m.promedio, 160000 / 760000, 'el equipo cuenta entero aunque se haya pagado en partes');
   assert.equal(m.unidades, 1, 'los pagos a cuenta no son ventas');
 });
+
+// Audios del 02/12: entrega un 14 PRO y recibe un 14 en permuta; despues vende el 14. La ganancia
+// de las dos ventas juntas tiene que ser toda la plata que entro menos lo que costo el 14 PRO:
+// el equipo recibido no suma dos veces.
+test('permuta y despues la venta del equipo recibido: la ganancia no se duplica', () => {
+  const precioPro = 786600;
+  const costoPro = 718200;
+  const toma = 496000;
+  const ventaDel14 = 560000;
+  const movs = contar(
+    [
+      venta(1, precioPro, costoPro, '2026-12-02T12:00:00Z', { permuta_usd: usd(toma) }),
+      // el 14 recibido entro al stock con costo igual a lo que se tomo
+      venta(2, ventaDel14, toma, '2026-12-02T15:00:00Z'),
+    ],
+    []
+  );
+  cerca(totalArs(movs), precioPro - toma + ventaDel14, 'plata que entro');
+  cerca(gananciaUsd(movs), usd(precioPro - toma + ventaDel14 - costoPro), 'ganancia = plata que entro - costo del 14 PRO');
+  // Si el 14 se vende al mismo precio en que se tomo, esa venta no suma ganancia
+  const alMismoPrecio = contar([venta(2, toma, toma, '2026-12-02T15:00:00Z')], []);
+  cerca(gananciaUsd(alMismoPrecio), 0, 'vender el equipo recibido al valor de toma no suma');
+});
