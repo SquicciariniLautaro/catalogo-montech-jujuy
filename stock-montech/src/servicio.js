@@ -47,6 +47,16 @@ export function estadoDelServicio(fila, hoy) {
   };
 }
 
+// Pago confirmado hace poco (en los ultimos dias): el panel muestra "Pago confirmado".
+// pago: ultima fila de pagos_servicio ({ fecha, nuevo_vence }) o null
+export const DIAS_PAGO_CONFIRMADO = 3;
+export function pagoReciente(pago, hoy) {
+  if (!pago || !pago.fecha) return false;
+  const dia = hoyArgentina(new Date(pago.fecha));
+  const pasaron = diasEntre(dia, hoy);
+  return pasaron >= 0 && pasaron < DIAS_PAGO_CONFIRMADO;
+}
+
 // En solo lectura, las altas, cambios y bajas del panel devuelven un error con el motivo sin
 // llegar a la base (la base igual las rechazaria). Las lecturas siguen igual.
 let soloLectura = false;

@@ -4,16 +4,96 @@ import toast from 'react-hot-toast';
 const pesos = (n) => '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 0 });
 const diaMes = (fecha) => fecha.slice(8, 10) + '/' + fecha.slice(5, 7);
 const dias = (n) => n + (n === 1 ? ' dia' : ' dias');
+// Mismo dia del mes siguiente (como lo calcula la base al confirmar el pago)
+const proximoMes = (fecha) => {
+  const [a, m, d] = fecha.split('-').map(Number);
+  const fin = new Date(Date.UTC(a, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(a, m, Math.min(d, fin))).toISOString().slice(0, 10);
+};
 
 // Aviso de la mensualidad del sistema arriba del panel. Con la mensualidad vencida o el panel en
 // solo lectura, la ventana con los datos de pago se abre cada vez que se entra y la franja roja
 // no se puede cerrar. Se monta recien con los datos cargados, asi la ventana arranca abierta.
-function AvisoPago({ estado, datos }) {
+// esAdmin: el usuario es de Lambda (sql/confirmar-pago.sql): ve el boton para confirmar el pago, que
+// pasa el vencimiento al mes siguiente. pagoConfirmado: ultimo pago si se confirmo hace pocos dias.
+function AvisoPago({ estado, datos, esAdmin = false, onConfirmar, pagoConfirmado = null }) {
   const vencida = estado.etapa === 'vencido' || estado.etapa === 'solo_lectura';
-  const [ventanaAbierta, setVentanaAbierta] = useState(vencida);
+  const [ventanaAbierta, setVentanaAbierta] = useState(vencida && !esAdmin);
   const [avisoCerrado, setAvisoCerrado] = useState(false);
+  const [confirmacionAbierta, setConfirmacionAbierta] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [confirmadoCerrado, setConfirmadoCerrado] = useState(false);
 
-  if (estado.etapa === 'al_dia') return null;
+  async function confirmar() {
+    setConfirmando(true);
+    const ok = await onConfirmar();
+    setConfirmando(false);
+    if (ok) {
+      setConfirmacionAbierta(false);
+      setVentanaAbierta(false);
+    }
+  }
+
+  // Solo Lambda: barra para confirmar el pago, aunque el aviso todavia no aparezca
+  const barraAdmin = esAdmin && estado.vence && (
+    <div className="max-w-6xl mx-auto mb-4 bg-gray-900 text-white rounded-xl p-3 flex flex-col md:flex-row md:items-center gap-2">
+      <p className="flex-1 text-xs md:text-sm">
+        <span className="font-bold">Lambda:</span> la mensualidad vence el {diaMes(estado.vence)}.
+        {estado.etapa === 'al_dia' ? ' El cliente todavia no ve el aviso.' : ' El cliente esta viendo el aviso de pago.'}
+      </p>
+      <button
+        onClick={() => setConfirmacionAbierta(true)}
+        className="bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-green-600 transition"
+      >
+        Confirmar pago recibido
+      </button>
+    </div>
+  );
+
+  const ventanaConfirmacion = confirmacionAbierta && (
+    <div className="fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-3 md:p-4 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-4 md:p-6 border border-gray-100">
+        <h2 className="text-xl font-bold text-gray-800">¿Confirmar el pago?</h2>
+        <p className="text-sm text-gray-600 mt-2">
+          Se registra el pago de la mensualidad que vence el {diaMes(estado.vence)}. El aviso desaparece y el proximo vencimiento pasa al{' '}
+          {diaMes(proximoMes(estado.vence))}.
+        </p>
+        <div className="flex gap-3 mt-4">
+          <button onClick={() => setConfirmacionAbierta(false)} className="flex-1 bg-gray-200 text-gray-800 px-4 py-2.5 rounded-lg font-bold hover:bg-gray-300 transition">
+            Cancelar
+          </button>
+          <button
+            onClick={confirmar}
+            disabled={confirmando}
+            className="flex-1 bg-green-600 text-white px-4 py-2.5 rounded-lg font-bold hover:bg-green-700 transition disabled:opacity-60"
+          >
+            {confirmando ? 'Confirmando...' : 'Confirmar pago'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (estado.etapa === 'al_dia') {
+    const verde = pagoConfirmado && !confirmadoCerrado && (
+      <div className="max-w-6xl mx-auto mb-4 bg-green-50 border border-green-300 text-green-900 rounded-xl p-3 md:p-4 flex items-center gap-3">
+        <p className="flex-1 text-sm">
+          <span className="font-bold">✓ Pago de la mensualidad confirmado.</span> Gracias. Proximo vencimiento: {diaMes(pagoConfirmado.nuevo_vence)}.
+        </p>
+        <button onClick={() => setConfirmadoCerrado(true)} className="px-3 py-2 rounded-lg text-sm font-bold text-green-800 hover:bg-green-100 transition" aria-label="Cerrar">
+          ✕
+        </button>
+      </div>
+    );
+    if (!verde && !barraAdmin) return null;
+    return (
+      <>
+        {barraAdmin}
+        {verde}
+        {ventanaConfirmacion}
+      </>
+    );
+  }
 
   const copiar = (texto, nombre) => {
     navigator.clipboard?.writeText(texto).then(
@@ -76,7 +156,9 @@ function AvisoPago({ estado, datos }) {
 
   return (
     <>
+      {barraAdmin}
       {franja && <div className="max-w-6xl mx-auto mb-4">{franja}</div>}
+      {ventanaConfirmacion}
 
       {ventanaAbierta && (
         <div className="fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-3 md:p-4 backdrop-blur-sm">

@@ -91,9 +91,10 @@ const tablas = {
   // Mensualidad del sistema. Para probar las etapas del aviso: ?vence=AAAA-MM-DD en la direccion
   estado_servicio: [{
     id: 1, vence: new URLSearchParams(globalThis.location?.search).get('vence') || '2026-11-13', monto: 50000,
-    recargo_diario: 10000, dias_aviso: 5, dias_gracia: 7, cbu: '0000000000000000000000', alias: 'ALIAS.DE.PRUEBA',
+    recargo_diario: 10000, dias_aviso: 12, dias_gracia: 7, cbu: '0000000000000000000000', alias: 'ALIAS.DE.PRUEBA',
     cuenta: 'Caja de ahorro en pesos 0000000000', titular: 'Titular de prueba', cuil: '20000000000', banco: 'Banco de prueba',
   }],
+  pagos_servicio: [],
 };
 const proximoId = {};
 Object.entries(tablas).forEach(([t, filas]) => (proximoId[t] = filas.reduce((m, f) => Math.max(m, f.id || 0), 0) + 1));
@@ -240,8 +241,25 @@ class Consulta {
 }
 
 const sesion = { user: { email: 'prueba@local' } };
+// Funciones de la base que usa el panel. Con ?lambda=1 en la direccion, el usuario de prueba es de Lambda.
+const esLambda = () => new URLSearchParams(globalThis.location?.search).get('lambda') === '1';
+const funciones = {
+  es_admin_servicio: () => ({ data: esLambda(), error: null }),
+  confirmar_pago_servicio: () => {
+    if (!esLambda()) return { data: null, error: { message: 'Solo Lambda puede confirmar el pago de la mensualidad' } };
+    const fila = tablas.estado_servicio[0];
+    const [a, m, d] = fila.vence.split('-').map(Number);
+    const fin = new Date(Date.UTC(a, m + 1, 0)).getUTCDate();
+    const nuevo = new Date(Date.UTC(a, m, Math.min(d, fin))).toISOString().slice(0, 10);
+    tablas.pagos_servicio.push({ id: proximoId.pagos_servicio++, fecha: new Date().toISOString(), vence_pagado: fila.vence, nuevo_vence: nuevo });
+    fila.vence = nuevo;
+    return { data: nuevo, error: null };
+  },
+};
+
 export const supabase = {
   from: (tabla) => new Consulta(tabla),
+  rpc: async (nombre) => (funciones[nombre] ? funciones[nombre]() : { data: null, error: { message: 'No existe la funcion ' + nombre } }),
   auth: {
     getSession: async () => ({ data: { session: sesion } }),
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
