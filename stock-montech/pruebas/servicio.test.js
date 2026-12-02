@@ -1,7 +1,7 @@
 // Pruebas del aviso de la mensualidad: npm run probar
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, MENSAJE_SOLO_LECTURA } from '../src/servicio.js';
+import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, pagoReciente, MENSAJE_SOLO_LECTURA } from '../src/servicio.js';
 
 const fila = { vence: '2026-11-13', monto: 50000, recargo_diario: 10000, dias_aviso: 5, dias_gracia: 7 };
 
@@ -77,4 +77,19 @@ test('en solo lectura las altas, cambios y bajas devuelven el motivo y las lectu
   ponerSoloLectura(false);
   await cliente.from('celulares').update({}).in('id', [1]);
   assert.deepEqual(llamadas, ['select', 'update']);
+});
+
+test('pago confirmado: se muestra durante los primeros dias despues de confirmarlo', () => {
+  assert.equal(pagoReciente(null, '2026-12-02'), false);
+  assert.equal(pagoReciente({ fecha: '2026-12-02T13:00:00Z' }, '2026-12-02'), true);
+  assert.equal(pagoReciente({ fecha: '2026-12-02T13:00:00Z' }, '2026-12-04'), true);
+  assert.equal(pagoReciente({ fecha: '2026-12-02T13:00:00Z' }, '2026-12-05'), false);
+});
+
+test('el aviso aparece desde el 1 del mes con 12 dias de aviso para el 13', () => {
+  const fila = { vence: '2026-12-13', dias_aviso: 12, dias_gracia: 7, recargo_diario: 10000 };
+  assert.equal(estadoDelServicio(fila, '2026-11-30').etapa, 'al_dia');
+  assert.equal(estadoDelServicio(fila, '2026-12-01').etapa, 'aviso');
+  assert.equal(estadoDelServicio(fila, '2026-12-13').etapa, 'aviso');
+  assert.equal(estadoDelServicio(fila, '2026-12-14').etapa, 'vencido');
 });

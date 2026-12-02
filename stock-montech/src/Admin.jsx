@@ -8,7 +8,7 @@ import { explicarGanancia } from './ganancias';
 import { contabilizar, calcularMargenes } from './contabilidad';
 import { dolarDeCompra, dolarDeUnidad, costoEnPesos, comprasDeUnidades, cambiosDeCompra } from './compras';
 import { armarPlanes, leerPorcentaje, calcularPlan, textoParaCopiar, AVISO_CUOTAS } from './cuotas';
-import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, MENSAJE_SOLO_LECTURA } from './servicio';
+import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, pagoReciente, MENSAJE_SOLO_LECTURA } from './servicio';
 import { numeroWhatsApp, numeroWhatsAppLegible, mensajeCuenta, mensajeSena, enlaceWhatsApp } from './whatsapp';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -1252,6 +1252,8 @@ function Admin() {
   // Mensualidad del sistema: undefined = todavia no se leyo; null = sin vencimiento cargado
   const [servicio, setServicio] = useState(undefined);
   const estadoServicio = estadoDelServicio(servicio, hoyArgentina());
+  const [esAdminServicio, setEsAdminServicio] = useState(false); // usuario de Lambda (sql/confirmar-pago.sql)
+  const [ultimoPagoServicio, setUltimoPagoServicio] = useState(null);
   const [cotizacion, setCotizacion] = useState(1250);
   const [cotizacionCosto, setCotizacionCosto] = useState(''); // vacia = la misma que la de venta
   const [activeTab, setActiveTab] = useState('celulares');
@@ -1444,7 +1446,31 @@ function Admin() {
     cargarDatos(true);
     // Sin la tabla (o sin su fila) el panel funciona normal
     supabase.from('estado_servicio').select('*').eq('id', 1).single().then(({ data }) => setServicio(data || null));
+    // Sin sql/confirmar-pago.sql no hay boton de confirmar ni aviso de pago confirmado
+    supabase.rpc('es_admin_servicio').then(({ data, error }) => setEsAdminServicio(!error && data === true));
+    cargarUltimoPago();
   }, []);
+
+  function cargarUltimoPago() {
+    supabase
+      .from('pagos_servicio')
+      .select('fecha,vence_pagado,nuevo_vence')
+      .order('fecha', { ascending: false })
+      .then(({ data, error }) => setUltimoPagoServicio(!error && data && data.length > 0 ? data[0] : null));
+  }
+
+  // Solo Lambda: registra el pago y pasa el vencimiento al mes siguiente. Devuelve true si salio bien.
+  async function confirmarPagoServicio() {
+    const { data, error } = await supabase.rpc('confirmar_pago_servicio');
+    if (error) {
+      toast.error('No se pudo confirmar el pago: ' + error.message);
+      return false;
+    }
+    setServicio((s) => ({ ...s, vence: data }));
+    cargarUltimoPago();
+    toast.success('Pago confirmado. Proximo vencimiento: ' + String(data).slice(8, 10) + '/' + String(data).slice(5, 7));
+    return true;
+  }
 
   useEffect(() => {
     ponerSoloLectura(estadoServicio.soloLectura);
@@ -3478,7 +3504,15 @@ function Admin() {
 
   return (
     <div className="min-h-screen p-3 md:p-8 text-gray-800 bg-gray-50 overflow-x-hidden">
-      {servicio && <AvisoPago estado={estadoServicio} datos={servicio} />}
+      {servicio && (
+        <AvisoPago
+          estado={estadoServicio}
+          datos={servicio}
+          esAdmin={esAdminServicio}
+          onConfirmar={confirmarPagoServicio}
+          pagoConfirmado={pagoReciente(ultimoPagoServicio, hoyArgentina()) ? ultimoPagoServicio : null}
+        />
+      )}
 
       {/* HEADER */}
       <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4 max-w-6xl mx-auto mb-6 pb-4 border-b border-gray-200">
