@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import FirmaLambda from './FirmaLambda';
 import AvisoPago from './AvisoPago';
 import PestanaCatalogo from './PestanaCatalogo';
+import { explicarGanancia } from './ganancias';
 import { contabilizar, calcularMargenes } from './contabilidad';
 import { dolarDeCompra, dolarDeUnidad, costoEnPesos, comprasDeUnidades, cambiosDeCompra } from './compras';
 import { armarPlanes, leerPorcentaje, calcularPlan, textoParaCopiar, AVISO_CUOTAS } from './cuotas';
@@ -652,6 +653,9 @@ function ResumenStock({ etiqueta, stats }) {
           $ {fmt(stats.gananciaUsd)}
           <span className="text-[10px] text-gray-500 block font-semibold mt-0.5">ARS $ {fmt(stats.gananciaArs)}</span>
         </p>
+        <p className="text-[9px] font-medium text-gray-400 leading-tight mt-1">
+          Si vendieras todo el stock a su precio. Todavia no es ganancia: no suma en Ventas hasta que se vende.
+        </p>
       </div>
     </div>
   );
@@ -1283,6 +1287,7 @@ function Admin() {
 
   const [showPermutaModal, setShowPermutaModal] = useState(false);
   const [mesSeleccionado, setMesSeleccionado] = useState('todos');
+  const [gananciaAbierta, setGananciaAbierta] = useState(null); // renglon de Ventas con la explicacion de su ganancia abierta
   const [paginaActual, setPaginaActual] = useState(1);
   const [menu, setMenu] = useState(null); // { key, item, tabla, top, right }
   const [venta, setVenta] = useState(null); // { item, tabla, cantidad, precio (ARS por unidad, celulares), accesorios: [{ id, cantidad, modo, precio }] }
@@ -4166,6 +4171,14 @@ function Admin() {
             </div>
           </div>
 
+          <p className="text-[11px] md:text-xs font-medium text-gray-500">
+            La ganancia neta es la suma de la ganancia de cada venta de abajo: precio de venta menos lo que costo el equipo, los dos en
+            pesos, pasado a dolares a la cotizacion de venta. Si el dolar subio desde que compraste el equipo, esa diferencia tambien es
+            ganancia. En una permuta cuenta el precio entero del equipo que entregaste (una parte te la pagaron con el equipo que
+            recibiste, que entra al stock a su valor de toma y despues suma solo lo que saques por encima). Tocá "¿De dónde sale?" en
+            cualquier venta para ver la cuenta.
+          </p>
+
           {(cobrosFiltrados.length > 0 || hayVentasCubiertas) && (
             <p className="text-[11px] md:text-xs font-medium text-gray-500">
               Cada peso cuenta una sola vez, el dia en que entro. Lo que entregan los revendedores y las señas suma el dia del pago; cuando
@@ -4512,7 +4525,8 @@ function Admin() {
                   // Equipo de una cuenta pagado (todo o en parte) con plata entregada antes
                   const cubierto = item.categoria !== 'cobro' && item.cubierto_usd > 0.005;
                   return (
-                    <div key={item.claveGrupo} className="p-3 bg-white flex items-center justify-between gap-3 hover:bg-gray-50 transition">
+                    <div key={item.claveGrupo} className="p-3 bg-white hover:bg-gray-50 transition">
+                    <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">
                           {item.categoria === 'cobro' ? CUENTAS[item.cuenta].cobro : item.categoria} - {item.fecha_venta ? new Date(item.fecha_venta).toLocaleDateString('es-AR') : 'Sin fecha'}
@@ -4587,6 +4601,14 @@ function Admin() {
                             Del equipo: USD {fmt(item.ganancia_total_usd)}. El resto esta en sus pagos.
                           </span>
                         )}
+                        <button
+                          type="button"
+                          aria-expanded={gananciaAbierta === item.claveGrupo}
+                          onClick={() => setGananciaAbierta(gananciaAbierta === item.claveGrupo ? null : item.claveGrupo)}
+                          className="text-[11px] font-bold text-green-700 hover:underline"
+                        >
+                          {gananciaAbierta === item.claveGrupo ? 'Ocultar' : '¿De dónde sale?'}
+                        </button>
                         {item.categoria === 'cobro' ? (
                           <span className="flex items-center gap-3 py-1 text-[11px] font-bold">
                             {item.estimada && <span className="text-purple-700">Estimado</span>}
@@ -4605,6 +4627,16 @@ function Admin() {
                           </span>
                         )}
                       </div>
+                    </div>
+                    {gananciaAbierta === item.claveGrupo && (
+                      <ul className="mt-2 space-y-1 rounded-lg border border-green-200 bg-green-50 p-2.5 text-[11px] font-medium leading-snug text-gray-700">
+                        {explicarGanancia(item, { cotVenta: cotizacionDe(item), cotCosto: cotizacionCostoDe(item) }).map((linea) => (
+                          <li key={linea} className={linea.startsWith('Ganancia:') ? 'font-black text-green-800' : ''}>
+                            {linea}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     </div>
                   );
                 })}
@@ -6160,11 +6192,26 @@ function Admin() {
                       <span>Diferencia a cobrar</span>
                       <span>ARS $ {fmt(Math.round(lotePermuta.precio_usd * cot) - (Number(formPermuta.precio_ars) || 0))}</span>
                     </div>
+                    <div className="flex justify-between gap-2 mt-2 pt-2 border-t border-gray-200 text-green-700">
+                      <span>Ganancia de la operacion (precio menos lo que te costo)</span>
+                      <span>
+                        ARS ${' '}
+                        {/* La unidad que sale es la primera del lote, con su costo a su dolar de compra */}
+                        {fmt(Math.round(lotePermuta.precio_usd * cot - costoEnPesos([(lotePermuta.unidades || [])[0] || lotePermuta], cotCosto)))}
+                      </span>
+                    </div>
                     <p className="mt-2 font-medium text-gray-500">
-                      Al guardar, una unidad de este equipo queda como vendida. En Ventas cuenta como cobrada solo la diferencia; el
-                      equipo que recibis suma cuando lo vendas.
+                      Al guardar, una unidad de este equipo queda como vendida. En Ventas cuenta como cobrada en plata solo la diferencia,
+                      pero la ganancia es la del equipo entero: el que recibis entra al stock con costo igual a lo que lo tomaste, y cuando lo
+                      vendas suma solo lo que saques por encima de eso. Asi no se cuenta dos veces.
                     </p>
                   </div>
+                )}
+                {!lotePermuta && (
+                  <p className="mt-2 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                    Sin elegir el equipo que entregas, solo entra al stock el equipo recibido y no se registra ninguna venta. Si le
+                    entregaste un equipo del stock, elegilo aca.
+                  </p>
                 )}
               </div>
               <div className="col-span-2 flex gap-3 mt-1">
@@ -6172,7 +6219,7 @@ function Admin() {
                   Cancelar
                 </button>
                 <button type="submit" disabled={guardando} className="disabled:opacity-60 flex-1 bg-purple-600 text-white px-4 py-2.5 rounded-lg font-bold shadow-sm hover:bg-purple-700 transition">
-                  Guardar Permuta
+                  {lotePermuta ? 'Guardar Permuta' : 'Guardar solo el equipo recibido'}
                 </button>
               </div>
             </form>
