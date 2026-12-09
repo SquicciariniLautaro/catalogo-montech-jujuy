@@ -5,7 +5,8 @@
 // - Gastos: los carga el dueno a mano (compras a proveedores, plata que mando, alquiler...).
 // - Balance: ingresos menos gastos.
 //
-// Los movimientos cargados a mano viven en la tabla movimientos_caja (sql/balance.sql). Su fecha
+// Los movimientos cargados a mano (y los que anotan solos los gastos fijos, ver gastosFijos.js)
+// viven en la tabla movimientos_caja (sql/balance.sql). Su fecha
 // es un dia ('AAAA-MM-DD'), sin hora: se lee como texto para que no se corra un dia por el huso.
 
 export const TIPOS = ['gasto', 'ingreso'];
@@ -56,6 +57,7 @@ export const leerMovimiento = (fila) => ({
   descripcion: String(fila.descripcion || '').trim(),
   medio: fila.medio || null,
   creado: fila.creado || null,
+  gasto_fijo_id: fila.gasto_fijo_id || null, // anotado solo por un gasto fijo (gastosFijos.js)
 });
 
 // Lo escrito en el formulario -> { fila } lista para guardar, o { error }

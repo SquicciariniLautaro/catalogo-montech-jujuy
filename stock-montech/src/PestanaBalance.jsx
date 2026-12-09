@@ -1,7 +1,8 @@
 // Pestana Balance del panel: arriba Ingreso, Gastos y Balance del mes; abajo un formulario para
 // cargar la plata que sale (o algun ingreso fuera de las ventas) y el historial por dia.
-// La plata que entra por ventas se suma sola (es la misma de la pestana Ventas).
-import { useEffect, useState } from 'react';
+// La plata que entra por ventas se suma sola (es la misma de la pestana Ventas), y los gastos fijos
+// (pestanita "Gastos fijos") se anotan solos el dia que les toca.
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from './supabase';
 import { hoyArgentina } from './servicio';
@@ -9,6 +10,9 @@ import {
   armarBalance, filtrarHistorial, filaDeFormulario, leerMovimiento, mesesDelBalance, montoConPuntos,
   MEDIOS, LIMITE_DESCRIPCION, TODOS,
 } from './balance';
+import { errorDeTabla, fijosDelMes, gastosParaAnotar, leerGastoFijo } from './gastosFijos';
+import GastosFijos from './GastosFijos';
+import { claseBotonBorrar, claseBotonEditar, claseBotonNo } from './estilosBalance';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -24,26 +28,54 @@ const textoDia = (dia) => {
 const claseInput = 'border border-gray-300 p-2 rounded-lg w-full min-w-0 bg-gray-50 focus:bg-white outline-none text-base md:text-sm';
 const formVacio = () => ({ id: null, tipo: 'gasto', monto: '', fecha: hoyArgentina(), descripcion: '', medio: '' });
 
-export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
+// ventas: movimientos de la pestana Ventas. alVerVentas(dia): abre la pestana Ventas en ese dia.
+export default function PestanaBalance({ ventas, conBloqueo, guardando, alVerVentas }) {
   const [manuales, setManuales] = useState(null); // null = cargando
+  const [fijos, setFijos] = useState([]); // gastos fijos (tabla gastos_fijos)
+  const [vista, setVista] = useState('movimientos'); // 'movimientos' (gasto o ingreso) o 'fijos'
+  const refFormulario = useRef(null);
   const [faltaTabla, setFaltaTabla] = useState(false);
   const [mes, setMes] = useState(() => hoyArgentina().slice(0, 7));
   const [filtro, setFiltro] = useState(TODOS); // pestanitas del historial: TODOS, 'ingreso', 'gasto'
   const [form, setForm] = useState(formVacio);
   const [borrando, setBorrando] = useState(null); // id del movimiento que pide confirmar el borrado
 
-  const cargar = () =>
-    supabase
-      .from('movimientos_caja')
-      .select('*')
-      .order('fecha', { ascending: false })
-      .then(({ data, error }) => {
-        setFaltaTabla(Boolean(error));
-        setManuales(error ? [] : (data || []).map(leerMovimiento));
-      });
+  // Lee los gastos fijos, anota los que ya les toco (y no se anotaron) y lee los movimientos.
+  // Si dos celulares anotan a la vez, la base no deja repetir el mismo gasto fijo el mismo dia.
+  async function leer() {
+    const hoy = hoyArgentina();
+    const leidos = await supabase.from('gastos_fijos').select('*').order('id');
+    let listaFijos = leidos.error ? [] : (leidos.data || []).map(leerGastoFijo);
+    const { filas, hastaDia } = gastosParaAnotar(listaFijos, hoy);
+    // Devuelve solo las filas que se anotaron recien (las repetidas se ignoran)
+    const anotados =
+      filas.length > 0
+        ? await supabase.from('movimientos_caja').upsert(filas, { onConflict: 'gasto_fijo_id,fecha', ignoreDuplicates: true }).select('descripcion,monto_ars')
+        : { data: [], error: null };
+    if (!anotados.error && hastaDia.length > 0) {
+      await Promise.all(hastaDia.map((h) => supabase.from('gastos_fijos').update({ ultimo_generado: h.ultimo_generado }).eq('id', h.id)));
+      listaFijos = listaFijos.map((g) => ({ ...g, ultimo_generado: hastaDia.some((h) => h.id === g.id) ? hoy : g.ultimo_generado }));
+      const nuevos = anotados.data || [];
+      if (nuevos.length > 0) {
+        toast('Se descontaron solos: ' + nuevos.map((f) => (f.descripcion || 'Gasto fijo') + ' ' + pesos(f.monto_ars)).join(', '), { duration: 6000 });
+      }
+    }
+    const movimientos = await supabase.from('movimientos_caja').select('*').order('fecha', { ascending: false });
+    return {
+      faltaTabla: Boolean(movimientos.error || leidos.error),
+      fijos: listaFijos,
+      manuales: movimientos.error ? [] : (movimientos.data || []).map(leerMovimiento),
+    };
+  }
+  const mostrar = (leido) => {
+    setFaltaTabla(leido.faltaTabla);
+    setFijos(leido.fijos);
+    setManuales(leido.manuales);
+  };
+  const cargar = () => leer().then(mostrar);
 
   useEffect(() => {
-    cargar();
+    leer().then(mostrar);
   }, []);
 
   if (!manuales) return <p className="text-center p-8 text-gray-500">Cargando...</p>;
@@ -53,6 +85,8 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
   if (!meses.includes(mesActual)) meses.unshift(mesActual);
   const { ingresoVentas, ingresoManual, ingresos, gastos, balance, historial } = armarBalance({ ventas, manuales, mes });
   const visibles = filtrarHistorial(historial, filtro);
+  const fijosMes = mes === TODOS ? null : fijosDelMes({ fijos, manuales, mes, hoy: hoyArgentina() });
+  const fijosActivos = fijos.filter((g) => g.activo).length;
   const editando = form.id !== null;
 
   async function guardar() {
@@ -66,12 +100,7 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
       : supabase.from('movimientos_caja').insert([fila]);
     const resultado = await consulta;
     if (resultado.error) {
-      toast.error(
-        /movimientos_caja|relation|schema cache/i.test(resultado.error.message)
-          ? 'Para guardar gastos hay que actualizar la base de datos (correr sql/balance.sql).'
-          : 'No se pudo guardar: ' + resultado.error.message,
-        { duration: 6000 }
-      );
+      toast.error(errorDeTabla(resultado.error), { duration: 6000 });
       return;
     }
     toast.success(editando ? 'Cambios guardados' : (fila.tipo === 'gasto' ? 'Gasto' : 'Ingreso') + ' cargado: ' + pesos(fila.monto_ars));
@@ -95,17 +124,47 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
 
   const editar = (m) => {
     setBorrando(null);
-    setForm({ id: m.id, tipo: m.tipo, monto: montoConPuntos(String(m.monto).replace('.', ',')), fecha: m.dia, descripcion: m.descripcion, medio: m.medio || '' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setForm({
+      id: m.id, tipo: m.tipo, monto: montoConPuntos(String(m.monto).replace('.', ',')), fecha: m.dia, descripcion: m.descripcion,
+      medio: m.medio || '', deGastoFijo: Boolean(m.gasto_fijo_id),
+    });
+    refFormulario.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const claseTipo = (tipo) =>
-    'flex-1 py-2 rounded-lg text-sm font-bold border transition ' +
-    (form.tipo === tipo
-      ? tipo === 'gasto'
-        ? 'bg-red-600 text-white border-red-600'
-        : 'bg-blue-600 text-white border-blue-600'
-      : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50');
+  // Gasto | Ingreso | Gasto fijo: arriba de los dos formularios. Gasto fijo abre su formulario y su lista.
+  const elegirTipo = (tipo) => {
+    if (tipo === 'fijo') {
+      setVista('fijos');
+      return;
+    }
+    setVista('movimientos');
+    setForm(form.id !== null && form.tipo === tipo ? form : { ...formVacio(), tipo });
+  };
+  const selectorTipo = (
+    <div className="grid grid-cols-3 gap-2">
+      {[
+        ['gasto', 'Gasto', 'bg-red-600 text-white border-red-600'],
+        ['ingreso', 'Ingreso', 'bg-blue-600 text-white border-blue-600'],
+        ['fijo', 'Gasto fijo', 'bg-amber-500 text-white border-amber-500'],
+      ].map(([tipo, texto, activo]) => {
+        const elegido = tipo === 'fijo' ? vista === 'fijos' : vista === 'movimientos' && form.tipo === tipo;
+        return (
+          <button
+            key={tipo}
+            type="button"
+            onClick={() => elegirTipo(tipo)}
+            className={
+              'py-2 rounded-lg text-sm font-bold border transition ' + (elegido ? activo : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')
+            }
+          >
+            {texto}
+            {tipo === 'fijo' && fijosActivos > 0 ? ' (' + fijosActivos + ')' : ''}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const claseFiltro = (f) =>
     'px-3 py-1.5 rounded-full text-xs font-bold border transition ' +
     (filtro === f ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50');
@@ -134,8 +193,8 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
 
       {faltaTabla && (
         <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
-          Falta actualizar la base de datos (correr sql/balance.sql). Mientras tanto se ven los ingresos por ventas, pero los gastos no se
-          pueden guardar.
+          Falta actualizar la base de datos (correr sql/balance.sql). Mientras tanto se ven los ingresos por ventas, pero los gastos y los
+          gastos fijos no se pueden guardar.
         </p>
       )}
 
@@ -162,18 +221,50 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
         {mes === TODOS ? ', desde el principio' : ', en ' + nombreMes(mes)}.
       </p>
 
+      {/* GASTOS FIJOS DEL MES: lo que ya se desconto y lo que falta pagar */}
+      {fijosMes && (fijosMes.falta > 0 || fijosMes.anotados > 0) && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 md:p-4 flex flex-col md:flex-row md:items-center gap-2 md:gap-4">
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-black text-amber-900">Gastos fijos de {nombreMes(mes)}</p>
+            <p className="text-xs font-semibold text-amber-900">
+              {fijosMes.anotados > 0 ? 'Ya se descontaron ' + pesos(fijosMes.descontado) + '. ' : ''}
+              {fijosMes.falta > 0
+                ? 'Faltan pagar ' + pesos(fijosMes.falta) + ': ' +
+                  fijosMes.proximos.map((p) => p.gasto.descripcion + ' el ' + Number(p.dia.slice(8, 10)) + '/' + Number(p.dia.slice(5, 7))).join(', ') + '.'
+                : 'No falta pagar ninguno este mes.'}
+            </p>
+            {fijosMes.falta > 0 && (
+              <p className="text-xs font-bold text-amber-900 mt-0.5">
+                Si pagás todos, te quedaría <span className={balance - fijosMes.falta < 0 ? 'text-red-600' : ''}>{conSigno(balance - fijosMes.falta)}</span>.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setVista('fijos')}
+            className="shrink-0 bg-white border border-amber-300 text-amber-900 text-xs font-bold px-3 py-2 rounded-lg hover:bg-amber-100 transition"
+          >
+            Ver gastos fijos
+          </button>
+        </div>
+      )}
+
+      <div ref={refFormulario} className="scroll-mt-4" />
+      {vista === 'fijos' && (
+        <GastosFijos fijos={fijos} conBloqueo={conBloqueo} guardando={guardando} alCambiar={cargar} selector={selectorTipo} />
+      )}
+
+      {vista === 'movimientos' && (
       <div className="grid md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-4 items-start">
         {/* CARGAR UN GASTO O UN INGRESO */}
         <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-3 md:sticky md:top-4">
           <p className="text-sm font-black text-gray-900">{editando ? 'Editar movimiento' : 'Cargar plata que sale o entra'}</p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setForm({ ...form, tipo: 'gasto' })} className={claseTipo('gasto')}>
-              Gasto
-            </button>
-            <button type="button" onClick={() => setForm({ ...form, tipo: 'ingreso' })} className={claseTipo('ingreso')}>
-              Ingreso
-            </button>
-          </div>
+          {selectorTipo}
+          {editando && form.deGastoFijo && (
+            <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+              Este gasto lo anotó un gasto fijo: el cambio vale solo para este día. Para cambiarlo todos los meses, tocá "Gasto fijo".
+            </p>
+          )}
           <label className="block">
             <span className="text-xs font-bold text-gray-600">Monto (ARS)</span>
             <input
@@ -277,30 +368,39 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
                             <span className="block text-[11px] font-medium text-gray-400">
                               {m.origen === 'ventas'
                                 ? m.cantidad + ' movimiento(s) de la pestaña Ventas'
+                                : m.gasto_fijo_id
+                                ? 'Gasto fijo (se descontó solo)' + (m.medio ? ' - ' + m.medio : '')
                                 : (m.tipo === 'gasto' ? 'Gasto' : 'Ingreso') + ' cargado a mano' + (m.medio ? ' - ' + m.medio : '')}
                             </span>
                             {m.origen === 'manual' && (
-                              <span className="flex gap-3 text-xs font-bold mt-0.5">
+                              <span className="flex flex-wrap items-center gap-2 mt-1.5">
                                 {borrando === m.id ? (
                                   <>
-                                    <span className="text-gray-600 py-1">¿Borrar?</span>
-                                    <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(m))} className="text-red-600 hover:underline py-1">
+                                    <span className="text-xs font-bold text-gray-700">¿Borrar {pesos(m.monto)}?</span>
+                                    <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(m))} className={claseBotonBorrar}>
                                       Sí, borrar
                                     </button>
-                                    <button type="button" onClick={() => setBorrando(null)} className="text-gray-500 hover:underline py-1">
+                                    <button type="button" onClick={() => setBorrando(null)} className={claseBotonNo}>
                                       No
                                     </button>
                                   </>
                                 ) : (
                                   <>
-                                    <button type="button" onClick={() => editar(m)} className="text-blue-600 hover:underline py-1">
+                                    <button type="button" onClick={() => editar(m)} className={claseBotonEditar}>
                                       Editar
                                     </button>
-                                    <button type="button" onClick={() => setBorrando(m.id)} className="text-gray-400 hover:text-red-500 hover:underline py-1">
+                                    <button type="button" onClick={() => setBorrando(m.id)} className={claseBotonBorrar}>
                                       Borrar
                                     </button>
                                   </>
                                 )}
+                              </span>
+                            )}
+                            {m.origen === 'ventas' && alVerVentas && (
+                              <span className="flex mt-1.5">
+                                <button type="button" onClick={() => alVerVentas(m.dia)} className={claseBotonEditar}>
+                                  Ver o corregir en Ventas
+                                </button>
                               </span>
                             )}
                           </span>
@@ -318,6 +418,7 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
