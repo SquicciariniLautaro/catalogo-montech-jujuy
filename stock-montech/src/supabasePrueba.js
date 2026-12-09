@@ -95,6 +95,12 @@ const tablas = {
     cuenta: 'Caja de ahorro en pesos 0000000000', titular: 'Titular de prueba', cuil: '20000000000', banco: 'Banco de prueba',
   }],
   pagos_servicio: [],
+  // Pestana Balance: gastos e ingresos cargados a mano (las ventas se suman solas)
+  movimientos_caja: [
+    { id: 1, fecha: '2026-10-07', tipo: 'gasto', monto_ars: 1500000, descripcion: 'Pago a proveedor', medio: 'Transferencia', creado: dia(7, 15) },
+    { id: 2, fecha: '2026-10-15', tipo: 'gasto', monto_ars: 250000, descripcion: 'Alquiler del local', medio: 'Efectivo', creado: dia(15, 15) },
+    { id: 3, fecha: '2026-10-02', tipo: 'ingreso', monto_ars: 500000, descripcion: 'Plata que puse en caja', medio: 'Efectivo', creado: dia(2, 15) },
+  ],
 };
 const proximoId = {};
 Object.entries(tablas).forEach(([t, filas]) => (proximoId[t] = filas.reduce((m, f) => Math.max(m, f.id || 0), 0) + 1));
