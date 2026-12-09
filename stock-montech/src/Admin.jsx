@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import FirmaLambda from './FirmaLambda';
 import AvisoPago from './AvisoPago';
 import PestanaCatalogo from './PestanaCatalogo';
+import PestanaBalance from './PestanaBalance';
 import { explicarGanancia } from './ganancias';
 import { contabilizar, calcularMargenes } from './contabilidad';
 import { dolarDeCompra, dolarDeUnidad, costoEnPesos, comprasDeUnidades, cambiosDeCompra } from './compras';
@@ -3579,6 +3580,7 @@ function Admin() {
             Señas{enSena.length > 0 ? ' (' + enSena.length + ')' : ''}
           </button>
           <button onClick={() => cambiarTab('ventas')} className={claseTab('ventas')}>Ventas</button>
+          <button onClick={() => cambiarTab('balance')} className={claseTab('balance')}>Balance</button>
           <button onClick={() => cambiarTab('tarjeta')} className={claseTab('tarjeta')}>Tarjeta</button>
           <button onClick={() => cambiarTab('catalogo')} className={claseTab('catalogo')}>Catálogo</button>
         </div>
@@ -4157,6 +4159,7 @@ function Admin() {
         {/* ===================== TAB VENTAS ===================== */}
         {activeTab === 'tarjeta' && <PestanaTarjeta conBloqueo={conBloqueo} guardando={guardando} celulares={stockCelulares} cot={cot} />}
         {activeTab === 'catalogo' && <PestanaCatalogo conBloqueo={conBloqueo} guardando={guardando} />}
+        {activeTab === 'balance' && <PestanaBalance ventas={movimientosGlobales} conBloqueo={conBloqueo} guardando={guardando} />}
 
         {activeTab === 'ventas' && (
         <div className="space-y-4">
