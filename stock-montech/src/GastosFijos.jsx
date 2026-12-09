@@ -1,11 +1,12 @@
 // Pestanita "Gastos fijos" de la pestana Balance: se cargan una vez (alquiler, internet, sueldo...)
 // y el dia que les toca se descuentan solos del balance (ver gastosFijos.js).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from './supabase';
 import { hoyArgentina } from './servicio';
 import { montoConPuntos, MEDIOS, LIMITE_DESCRIPCION } from './balance';
 import { DIAS_SEMANA, errorDeTabla, fechasDelGasto, filaDeGastoFijo, montoPorMes, sumarDias, textoFrecuencia } from './gastosFijos';
+import { claseBotonBorrar, claseBotonEditar, claseBotonNo } from './estilosBalance';
 
 const pesos = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR');
 const fechaCorta = (dia) => Number(dia.slice(8, 10)) + '/' + Number(dia.slice(5, 7));
@@ -18,8 +19,10 @@ const proximaFecha = (g, hoy) => {
   return fechasDelGasto(g, desde, sumarDias(desde, 62))[0] || null;
 };
 
-export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar }) {
+// selector: los botones Gasto | Ingreso | Gasto fijo de la pestana Balance
+export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar, selector }) {
   const [form, setForm] = useState(formVacio);
+  const refFormulario = useRef(null);
   const [borrando, setBorrando] = useState(null);
   const hoy = hoyArgentina();
   const editando = form.id !== null;
@@ -75,7 +78,7 @@ export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar })
       id: g.id, descripcion: g.descripcion, monto: montoConPuntos(String(g.monto).replace('.', ',')), frecuencia: g.frecuencia,
       dia: String(g.dia), desde: g.desde || hoy, medio: g.medio || '',
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    refFormulario.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const claseFrecuencia = (f) =>
@@ -85,7 +88,8 @@ export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar })
   return (
     <div className="grid md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-4 items-start">
       {/* CARGAR UN GASTO FIJO */}
-      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-3 md:sticky md:top-4">
+      <div ref={refFormulario} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-3 md:sticky md:top-4 scroll-mt-4">
+        {selector}
         <div>
           <p className="text-sm font-black text-gray-900">{editando ? 'Editar gasto fijo' : 'Agregar gasto fijo'}</p>
           <p className="text-[11px] font-medium text-gray-500">Se carga una vez y se descuenta solo el día que le toca.</p>
@@ -168,7 +172,7 @@ export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar })
             type="button"
             disabled={guardando}
             onClick={conBloqueo(guardar)}
-            className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-lg font-bold shadow-sm transition text-sm disabled:opacity-60"
+            className="flex-1 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-lg font-bold shadow-sm transition text-sm disabled:opacity-60"
           >
             {editando ? 'Guardar cambios' : 'Agregar gasto fijo'}
           </button>
@@ -219,27 +223,27 @@ export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar })
                         Próximo: {proxima === hoy ? 'hoy' : DIAS_SEMANA[new Date(proxima + 'T12:00:00Z').getUTCDay()].toLowerCase() + ' ' + fechaCorta(proxima)}
                       </span>
                     )}
-                    <span className="flex flex-wrap gap-x-3 text-xs font-bold mt-0.5">
+                    <span className="flex flex-wrap items-center gap-2 mt-1.5">
                       {borrando === g.id ? (
                         <>
-                          <span className="text-gray-600 py-1">¿Borrar este gasto fijo?</span>
-                          <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(g))} className="text-red-600 hover:underline py-1">
+                          <span className="text-xs font-bold text-gray-700">¿Borrar este gasto fijo?</span>
+                          <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(g))} className={claseBotonBorrar}>
                             Sí, borrar
                           </button>
-                          <button type="button" onClick={() => setBorrando(null)} className="text-gray-500 hover:underline py-1">
+                          <button type="button" onClick={() => setBorrando(null)} className={claseBotonNo}>
                             No
                           </button>
                         </>
                       ) : (
                         <>
-                          <button type="button" onClick={() => editar(g)} className="text-blue-600 hover:underline py-1">
-                            Editar
+                          <button type="button" onClick={() => editar(g)} className={claseBotonEditar}>
+                            ✏️ Editar
                           </button>
-                          <button type="button" disabled={guardando} onClick={conBloqueo(() => pausar(g))} className="text-gray-600 hover:underline py-1">
-                            {g.activo ? 'Pausar' : 'Reanudar'}
+                          <button type="button" disabled={guardando} onClick={conBloqueo(() => pausar(g))} className={claseBotonNo}>
+                            {g.activo ? '⏸ Pausar' : '▶ Reanudar'}
                           </button>
-                          <button type="button" onClick={() => setBorrando(g.id)} className="text-gray-400 hover:text-red-500 hover:underline py-1">
-                            Borrar
+                          <button type="button" onClick={() => setBorrando(g.id)} className={claseBotonBorrar}>
+                            🗑️ Borrar
                           </button>
                         </>
                       )}

@@ -2,7 +2,7 @@
 // cargar la plata que sale (o algun ingreso fuera de las ventas) y el historial por dia.
 // La plata que entra por ventas se suma sola (es la misma de la pestana Ventas), y los gastos fijos
 // (pestanita "Gastos fijos") se anotan solos el dia que les toca.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from './supabase';
 import { hoyArgentina } from './servicio';
@@ -12,6 +12,7 @@ import {
 } from './balance';
 import { errorDeTabla, fijosDelMes, gastosParaAnotar, leerGastoFijo } from './gastosFijos';
 import GastosFijos from './GastosFijos';
+import { claseBotonBorrar, claseBotonEditar, claseBotonNo } from './estilosBalance';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -27,10 +28,12 @@ const textoDia = (dia) => {
 const claseInput = 'border border-gray-300 p-2 rounded-lg w-full min-w-0 bg-gray-50 focus:bg-white outline-none text-base md:text-sm';
 const formVacio = () => ({ id: null, tipo: 'gasto', monto: '', fecha: hoyArgentina(), descripcion: '', medio: '' });
 
-export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
+// ventas: movimientos de la pestana Ventas. alVerVentas(dia): abre la pestana Ventas en ese dia.
+export default function PestanaBalance({ ventas, conBloqueo, guardando, alVerVentas }) {
   const [manuales, setManuales] = useState(null); // null = cargando
   const [fijos, setFijos] = useState([]); // gastos fijos (tabla gastos_fijos)
-  const [vista, setVista] = useState('movimientos'); // pestanitas: 'movimientos' o 'fijos'
+  const [vista, setVista] = useState('movimientos'); // 'movimientos' (gasto o ingreso) o 'fijos'
+  const refFormulario = useRef(null);
   const [faltaTabla, setFaltaTabla] = useState(false);
   const [mes, setMes] = useState(() => hoyArgentina().slice(0, 7));
   const [filtro, setFiltro] = useState(TODOS); // pestanitas del historial: TODOS, 'ingreso', 'gasto'
@@ -121,17 +124,47 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
 
   const editar = (m) => {
     setBorrando(null);
-    setForm({ id: m.id, tipo: m.tipo, monto: montoConPuntos(String(m.monto).replace('.', ',')), fecha: m.dia, descripcion: m.descripcion, medio: m.medio || '' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setForm({
+      id: m.id, tipo: m.tipo, monto: montoConPuntos(String(m.monto).replace('.', ',')), fecha: m.dia, descripcion: m.descripcion,
+      medio: m.medio || '', deGastoFijo: Boolean(m.gasto_fijo_id),
+    });
+    refFormulario.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const claseTipo = (tipo) =>
-    'flex-1 py-2 rounded-lg text-sm font-bold border transition ' +
-    (form.tipo === tipo
-      ? tipo === 'gasto'
-        ? 'bg-red-600 text-white border-red-600'
-        : 'bg-blue-600 text-white border-blue-600'
-      : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50');
+  // Gasto | Ingreso | Gasto fijo: arriba de los dos formularios. Gasto fijo abre su formulario y su lista.
+  const elegirTipo = (tipo) => {
+    if (tipo === 'fijo') {
+      setVista('fijos');
+      return;
+    }
+    setVista('movimientos');
+    setForm(form.id !== null && form.tipo === tipo ? form : { ...formVacio(), tipo });
+  };
+  const selectorTipo = (
+    <div className="grid grid-cols-3 gap-2">
+      {[
+        ['gasto', 'Gasto', 'bg-red-600 text-white border-red-600'],
+        ['ingreso', 'Ingreso', 'bg-blue-600 text-white border-blue-600'],
+        ['fijo', 'Gasto fijo', 'bg-amber-500 text-white border-amber-500'],
+      ].map(([tipo, texto, activo]) => {
+        const elegido = tipo === 'fijo' ? vista === 'fijos' : vista === 'movimientos' && form.tipo === tipo;
+        return (
+          <button
+            key={tipo}
+            type="button"
+            onClick={() => elegirTipo(tipo)}
+            className={
+              'py-2 rounded-lg text-sm font-bold border transition ' + (elegido ? activo : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')
+            }
+          >
+            {texto}
+            {tipo === 'fijo' && fijosActivos > 0 ? ' (' + fijosActivos + ')' : ''}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const claseFiltro = (f) =>
     'px-3 py-1.5 rounded-full text-xs font-bold border transition ' +
     (filtro === f ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50');
@@ -216,38 +249,22 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
         </div>
       )}
 
-      {/* PESTANITAS */}
-      <div className="flex gap-2 border-b border-gray-200">
-        {[['movimientos', 'Movimientos'], ['fijos', 'Gastos fijos' + (fijosActivos > 0 ? ' (' + fijosActivos + ')' : '')]].map(([v, texto]) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setVista(v)}
-            className={
-              'px-3 py-2 text-sm font-bold border-b-2 -mb-px transition ' +
-              (vista === v ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800')
-            }
-          >
-            {texto}
-          </button>
-        ))}
-      </div>
-
-      {vista === 'fijos' && <GastosFijos fijos={fijos} conBloqueo={conBloqueo} guardando={guardando} alCambiar={cargar} />}
+      <div ref={refFormulario} className="scroll-mt-4" />
+      {vista === 'fijos' && (
+        <GastosFijos fijos={fijos} conBloqueo={conBloqueo} guardando={guardando} alCambiar={cargar} selector={selectorTipo} />
+      )}
 
       {vista === 'movimientos' && (
       <div className="grid md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-4 items-start">
         {/* CARGAR UN GASTO O UN INGRESO */}
         <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-3 md:sticky md:top-4">
           <p className="text-sm font-black text-gray-900">{editando ? 'Editar movimiento' : 'Cargar plata que sale o entra'}</p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setForm({ ...form, tipo: 'gasto' })} className={claseTipo('gasto')}>
-              Gasto
-            </button>
-            <button type="button" onClick={() => setForm({ ...form, tipo: 'ingreso' })} className={claseTipo('ingreso')}>
-              Ingreso
-            </button>
-          </div>
+          {selectorTipo}
+          {editando && form.deGastoFijo && (
+            <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+              Este gasto lo anotó un gasto fijo: el cambio vale solo para este día. Para cambiarlo todos los meses, tocá "Gasto fijo".
+            </p>
+          )}
           <label className="block">
             <span className="text-xs font-bold text-gray-600">Monto (ARS)</span>
             <input
@@ -356,27 +373,34 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando }) {
                                 : (m.tipo === 'gasto' ? 'Gasto' : 'Ingreso') + ' cargado a mano' + (m.medio ? ' - ' + m.medio : '')}
                             </span>
                             {m.origen === 'manual' && (
-                              <span className="flex gap-3 text-xs font-bold mt-0.5">
+                              <span className="flex flex-wrap items-center gap-2 mt-1.5">
                                 {borrando === m.id ? (
                                   <>
-                                    <span className="text-gray-600 py-1">¿Borrar?</span>
-                                    <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(m))} className="text-red-600 hover:underline py-1">
+                                    <span className="text-xs font-bold text-gray-700">¿Borrar {pesos(m.monto)}?</span>
+                                    <button type="button" disabled={guardando} onClick={conBloqueo(() => borrar(m))} className={claseBotonBorrar}>
                                       Sí, borrar
                                     </button>
-                                    <button type="button" onClick={() => setBorrando(null)} className="text-gray-500 hover:underline py-1">
+                                    <button type="button" onClick={() => setBorrando(null)} className={claseBotonNo}>
                                       No
                                     </button>
                                   </>
                                 ) : (
                                   <>
-                                    <button type="button" onClick={() => editar(m)} className="text-blue-600 hover:underline py-1">
-                                      Editar
+                                    <button type="button" onClick={() => editar(m)} className={claseBotonEditar}>
+                                      ✏️ Editar
                                     </button>
-                                    <button type="button" onClick={() => setBorrando(m.id)} className="text-gray-400 hover:text-red-500 hover:underline py-1">
-                                      Borrar
+                                    <button type="button" onClick={() => setBorrando(m.id)} className={claseBotonBorrar}>
+                                      🗑️ Borrar
                                     </button>
                                   </>
                                 )}
+                              </span>
+                            )}
+                            {m.origen === 'ventas' && alVerVentas && (
+                              <span className="flex mt-1.5">
+                                <button type="button" onClick={() => alVerVentas(m.dia)} className={claseBotonEditar}>
+                                  ✏️ Ver o corregir en Ventas
+                                </button>
                               </span>
                             )}
                           </span>

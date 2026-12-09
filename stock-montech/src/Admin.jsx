@@ -1442,6 +1442,16 @@ function Admin() {
     setBusquedaStock('');
   };
 
+  // Desde Balance: abre Ventas en el Control de caja de ese dia ('aaaa-mm-dd'), para corregir una venta
+  const verVentasDelDia = (dia) => {
+    cambiarTab('ventas');
+    setMesSeleccionado(dia.slice(0, 7));
+    setPaginaActual(1);
+    setControlCajaAbierto(true);
+    setDiaCajaAbierto(dia);
+    setTimeout(() => document.getElementById('control-caja')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+  };
+
   useEffect(() => {
     document.title = 'Montech | Admin';
     cargarDatos(true);
@@ -4159,7 +4169,9 @@ function Admin() {
         {/* ===================== TAB VENTAS ===================== */}
         {activeTab === 'tarjeta' && <PestanaTarjeta conBloqueo={conBloqueo} guardando={guardando} celulares={stockCelulares} cot={cot} />}
         {activeTab === 'catalogo' && <PestanaCatalogo conBloqueo={conBloqueo} guardando={guardando} />}
-        {activeTab === 'balance' && <PestanaBalance ventas={movimientosGlobales} conBloqueo={conBloqueo} guardando={guardando} />}
+        {activeTab === 'balance' && (
+          <PestanaBalance ventas={movimientosGlobales} conBloqueo={conBloqueo} guardando={guardando} alVerVentas={verVentasDelDia} />
+        )}
 
         {activeTab === 'ventas' && (
         <div className="space-y-4">
@@ -4264,7 +4276,7 @@ function Admin() {
 
           {/* CONTROL DE CAJA: para comparar con otra aplicacion dia por dia y corregir lo que sobra */}
           {ventasFiltradas.length > 0 && (
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+            <div id="control-caja" className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden scroll-mt-4">
               <button
                 type="button"
                 onClick={() => setControlCajaAbierto(!controlCajaAbierto)}
