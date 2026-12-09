@@ -237,13 +237,13 @@ export default function GastosFijos({ fijos, conBloqueo, guardando, alCambiar, s
                       ) : (
                         <>
                           <button type="button" onClick={() => editar(g)} className={claseBotonEditar}>
-                            ✏️ Editar
+                            Editar
                           </button>
                           <button type="button" disabled={guardando} onClick={conBloqueo(() => pausar(g))} className={claseBotonNo}>
-                            {g.activo ? '⏸ Pausar' : '▶ Reanudar'}
+                            {g.activo ? 'Pausar' : 'Reanudar'}
                           </button>
                           <button type="button" onClick={() => setBorrando(g.id)} className={claseBotonBorrar}>
-                            🗑️ Borrar
+                            Borrar
                           </button>
                         </>
                       )}

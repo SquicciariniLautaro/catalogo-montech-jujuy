@@ -57,7 +57,7 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando, alVerVen
       listaFijos = listaFijos.map((g) => ({ ...g, ultimo_generado: hastaDia.some((h) => h.id === g.id) ? hoy : g.ultimo_generado }));
       const nuevos = anotados.data || [];
       if (nuevos.length > 0) {
-        toast('Se descontaron solos: ' + nuevos.map((f) => (f.descripcion || 'Gasto fijo') + ' ' + pesos(f.monto_ars)).join(', '), { icon: '📌', duration: 6000 });
+        toast('Se descontaron solos: ' + nuevos.map((f) => (f.descripcion || 'Gasto fijo') + ' ' + pesos(f.monto_ars)).join(', '), { duration: 6000 });
       }
     }
     const movimientos = await supabase.from('movimientos_caja').select('*').order('fecha', { ascending: false });
@@ -387,10 +387,10 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando, alVerVen
                                 ) : (
                                   <>
                                     <button type="button" onClick={() => editar(m)} className={claseBotonEditar}>
-                                      ✏️ Editar
+                                      Editar
                                     </button>
                                     <button type="button" onClick={() => setBorrando(m.id)} className={claseBotonBorrar}>
-                                      🗑️ Borrar
+                                      Borrar
                                     </button>
                                   </>
                                 )}
@@ -399,7 +399,7 @@ export default function PestanaBalance({ ventas, conBloqueo, guardando, alVerVen
                             {m.origen === 'ventas' && alVerVentas && (
                               <span className="flex mt-1.5">
                                 <button type="button" onClick={() => alVerVentas(m.dia)} className={claseBotonEditar}>
-                                  ✏️ Ver o corregir en Ventas
+                                  Ver o corregir en Ventas
                                 </button>
                               </span>
                             )}
