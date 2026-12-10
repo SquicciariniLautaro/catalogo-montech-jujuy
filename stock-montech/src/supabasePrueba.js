@@ -59,6 +59,12 @@ const tablas = {
       id, tipo: 'Cargador', modelo: '20W', color: 'Blanco', detalles: '', costo_usd: usd(5000), precio_usd: usd(15000), estado: 'vendido',
       fecha_venta: dia(22, 15), cotizacion_venta: COT, promediado: false,
     })),
+    // Funda regalada con el 14 PRO (audios del 09/12: la venta se ve como un solo ticket)
+    { id: 5, tipo: 'Funda', modelo: '11 al 17 PRO MAX', color: 'Todos los colores', detalles: '', costo_usd: usd(1335), precio_usd: 0, estado: 'vendido',
+      fecha_venta: dia(22, 15), cotizacion_venta: COT, promediado: false },
+    ...[6, 7, 8].map((id) => ({
+      id, tipo: 'Vidrio templado', modelo: '11-17 PRO MAX', color: 'Transparente', detalles: '', costo_usd: usd(330), precio_usd: usd(3000), estado: 'disponible', promediado: false,
+    })),
   ],
   pagos_revendedor: [
     pago(1, 'Federico', 300000, dia(5), true),

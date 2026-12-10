@@ -262,3 +262,18 @@ test('permuta y despues la venta del equipo recibido: la ganancia no se duplica'
   const alMismoPrecio = contar([venta(2, toma, toma, '2026-12-02T15:00:00Z')], []);
   cerca(gananciaUsd(alMismoPrecio), 0, 'vender el equipo recibido al valor de toma no suma');
 });
+
+// Audio del 09/12: una funda y un vidrio regalados con el celular. No son ventas, pero su costo
+// baja la ganancia del celular con el que se regalaron.
+test('margen promedio: el costo de un regalo se descuenta del celular de esa venta', () => {
+  const momento = '2026-12-09T15:00:00.000Z';
+  const m = calcularMargenes([
+    vendido(453.22, 62.44, { fecha_venta: momento }),
+    vendido(0, -0.89, { categoria: 'accesorio', fecha_venta: momento }),
+    vendido(0, -0.22, { categoria: 'accesorio', fecha_venta: momento }),
+    vendido(0, -5, { categoria: 'accesorio', fecha_venta: '2026-12-09T18:00:00.000Z' }),
+  ]);
+  cerca(m.promedio, (62.44 - 0.89 - 0.22) / 453.22, 'el combo gana 61,33 sobre 453,22');
+  cerca(m.simple, (62.44 - 0.89 - 0.22) / 453.22, 'una sola venta');
+  assert.equal(m.unidades, 1, 'los regalos no cuentan como unidades vendidas');
+});

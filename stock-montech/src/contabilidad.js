@@ -218,19 +218,36 @@ export function contabilizar({ ventas, pagos, cuentaDeVenta, claveNombre, gananc
 // ventas: movimientos de contabilizar (usa precio_usd, ganancia_total_usd y categoria).
 // grupoDe(v): nombre del grupo de la venta (modelo, mes...), o null para no agruparla.
 //
+// Lo que se regala en una venta (una funda o un vidrio a $ 0, audio del 09/12) no es una venta,
+// pero su costo si: se descuenta de la ganancia de lo mas caro que se vendio en ese mismo momento
+// (el celular con el que se regalo). Si se regalo solo, sin nada cobrado, no entra.
+//
 // Devuelve promedio (ganancia total / venta total: de cada peso vendido, cuanto es ganancia),
 // simple (el promedio de los porcentajes de cada venta, todas pesan igual), unidades, ventaUsd,
 // gananciaUsd y grupos [{ nombre, unidades, ventaUsd, gananciaUsd, margen }] en el orden en que
 // aparecen. promedio y simple son null si no hay ventas.
 export function calcularMargenes(ventas, grupoDe = () => null) {
   const vendidas = ventas.filter((v) => v.categoria !== 'cobro' && Number(v.precio_usd) > 0);
+  // Lo mas caro de cada venta (mismo momento) recibe el costo de los regalos de esa venta
+  const principal = new Map();
+  vendidas.forEach((v) => {
+    if (!v.fecha_venta) return;
+    const actual = principal.get(v.fecha_venta);
+    if (!actual || Number(v.precio_usd) > Number(actual.precio_usd)) principal.set(v.fecha_venta, v);
+  });
+  const regalos = new Map();
+  ventas.forEach((v) => {
+    if (v.categoria === 'cobro' || Number(v.precio_usd) > 0 || !v.fecha_venta) return;
+    const destino = principal.get(v.fecha_venta);
+    if (destino) regalos.set(destino, (regalos.get(destino) || 0) + (Number(v.ganancia_total_usd) || 0));
+  });
   const grupos = new Map();
   let ventaUsd = 0;
   let gananciaUsd = 0;
   let sumaMargenes = 0;
   vendidas.forEach((v) => {
     const precio = Number(v.precio_usd);
-    const ganancia = Number(v.ganancia_total_usd) || 0;
+    const ganancia = (Number(v.ganancia_total_usd) || 0) + (regalos.get(v) || 0);
     ventaUsd += precio;
     gananciaUsd += ganancia;
     sumaMargenes += ganancia / precio;
