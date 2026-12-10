@@ -7,6 +7,7 @@ import PestanaCatalogo from './PestanaCatalogo';
 import PestanaBalance from './PestanaBalance';
 import { explicarGanancia } from './ganancias';
 import { contabilizar, calcularMargenes } from './contabilidad';
+import { armarTickets, buscarTickets } from './tickets';
 import { dolarDeCompra, dolarDeUnidad, costoEnPesos, comprasDeUnidades, cambiosDeCompra } from './compras';
 import { armarPlanes, leerPorcentaje, calcularPlan, textoParaCopiar, AVISO_CUOTAS } from './cuotas';
 import { estadoDelServicio, hoyArgentina, instalarSoloLectura, ponerSoloLectura, pagoReciente, MENSAJE_SOLO_LECTURA } from './servicio';
@@ -1313,6 +1314,9 @@ function Admin() {
   const [pagoRevendedor, setPagoRevendedor] = useState(null); // { cuenta, nombre, monto (ARS) }
   const [edicionPago, setEdicionPago] = useState(null); // { cuenta, nombre, pago, monto (ARS) }
   const [edicionVenta, setEdicionVenta] = useState(null); // { item, precio (ARS por unidad) }
+  // Editar una venta entera (ticket): { ticket, renglones: [{ item, cantidad, precio (ARS c/u) }], nuevos: [{ clave, tabla, lote, cantidad, precio }] }
+  const [edicionTicket, setEdicionTicket] = useState(null);
+  const [busquedaVentas, setBusquedaVentas] = useState(''); // buscador del historial de Ventas
   const [edicionPrecioCuenta, setEdicionPrecioCuenta] = useState(null); // { lote, precio (ARS por unidad), cantidad }
   const [suma, setSuma] = useState(null); // { item, tabla, cantidad, costo, dolar }
   const [comprasLote, setComprasLote] = useState(null); // { item, tabla, filas: [{ compra, costo, dolar }] }
@@ -1366,7 +1370,8 @@ function Admin() {
   // En celulares guarda tambien el valor del equipo recibido en permuta (vacio si fue una venta
   // comun). Esas columnas son opcionales: si la base todavia no las tiene, registra la venta igual
   // sin ese dato y avisa cuales faltaron.
-  async function marcarVendido(tabla, ids, cambios, fecha = new Date().toISOString()) {
+  // costoSinDolar: cotizacion de costo para las unidades sin dolar de compra (por defecto, la de hoy).
+  async function marcarVendido(tabla, ids, cambios, fecha = new Date().toISOString(), costoSinDolar = cotCosto) {
     const datos = { estado: 'vendido', fecha_venta: fecha, cotizacion_venta: cot, ...cambios };
     if (tabla === 'celulares' && datos.permuta_usd === undefined) datos.permuta_usd = null;
     // Las ventas de una cuenta (revendedor o sena) guardan de cual salieron y conservan el nombre.
@@ -1382,7 +1387,7 @@ function Admin() {
     const idsConDolar = ids.filter((id) => conDolar.has(id));
     const idsSinDolar = ids.filter((id) => !conDolar.has(id));
     const omitidas = new Set();
-    for (const [grupo, extra] of [[idsSinDolar, { cotizacion_costo: cotCosto }], [idsConDolar, {}]]) {
+    for (const [grupo, extra] of [[idsSinDolar, { cotizacion_costo: costoSinDolar }], [idsConDolar, {}]]) {
       if (grupo.length === 0) continue;
       const resultado = await actualizarUnidades(tabla, grupo, { ...datos, ...extra });
       resultado.omitidas.forEach((c) => omitidas.add(c));
@@ -2631,6 +2636,133 @@ function Admin() {
     cargarDatos(false);
   }
 
+  // ---------- Editar una venta entera (ticket) ----------
+  // Como un ticket de venta (audio del 09/12): cambiar el precio de cada cosa (0 = regalo), sacar
+  // algo (vuelve al stock) o agregar algo del stock. Lo agregado queda en la misma venta: mismo
+  // momento y misma cotizacion del dia de la venta.
+  const abrirEdicionTicket = (ticket) =>
+    setEdicionTicket({
+      ticket,
+      renglones: ticket.renglones.map((item) => ({ item, cantidad: item.cantidad, precio: Math.round(precioUnidadArsDe(item)) })),
+      nuevos: [],
+    });
+  const cambiarRenglonTicket = (i, cambios) =>
+    setEdicionTicket({ ...edicionTicket, renglones: edicionTicket.renglones.map((r, j) => (j === i ? { ...r, ...cambios } : r)) });
+  const cambiarNuevoTicket = (clave, cambios) =>
+    setEdicionTicket({ ...edicionTicket, nuevos: edicionTicket.nuevos.map((n) => (n.clave === clave ? { ...n, ...cambios } : n)) });
+  const quitarNuevoTicket = (clave) => setEdicionTicket({ ...edicionTicket, nuevos: edicionTicket.nuevos.filter((n) => n.clave !== clave) });
+  const agregarAlTicket = (valor) => {
+    if (!valor) return;
+    const [tabla, id] = valor.split('|');
+    const existente = edicionTicket.nuevos.find((n) => n.clave === valor);
+    if (existente) {
+      cambiarNuevoTicket(valor, { cantidad: Math.min(existente.lote.cantidad, existente.cantidad + 1) });
+      return;
+    }
+    const lote = (tabla === 'celulares' ? stockCelulares : stockAccesorios).find((l) => String(l.ids[0]) === id);
+    if (!lote) return;
+    const precio = Math.round(tabla === 'accesorios' ? cotizarEscala(lote, 1).unitarioArs : lote.precio_usd * cot);
+    setEdicionTicket({ ...edicionTicket, nuevos: [...edicionTicket.nuevos, { clave: valor, tabla, lote, cantidad: 1, precio }] });
+  };
+  const cantidadEnTicket = (r) => Math.min(r.item.cantidad, Math.max(0, parseInt(r.cantidad) || 0));
+  const totalEdicionTicketArs = edicionTicket
+    ? edicionTicket.renglones.reduce((acc, r) => acc + cantidadEnTicket(r) * (parseFloat(r.precio) || 0), 0) +
+      edicionTicket.nuevos.reduce((acc, n) => acc + n.cantidad * (parseFloat(n.precio) || 0), 0)
+    : 0;
+
+  async function guardarEdicionTicket() {
+    const { ticket, renglones, nuevos } = edicionTicket;
+    const conPrecioMalo = [...renglones.filter((r) => cantidadEnTicket(r) > 0), ...nuevos].some((r) => !(parseFloat(r.precio) >= 0));
+    if (conPrecioMalo) {
+      toast.error('Indica el precio de cada producto (0 si fue regalo)');
+      return;
+    }
+    const base = ticket.renglones[0];
+    const cotTicket = cotizacionDe(base);
+    if (!cotTicket) {
+      toast.error('La cotizacion debe ser mayor a cero');
+      return;
+    }
+    setEdicionTicket(null);
+    const errores = [];
+    let devueltas = 0;
+    let corregidos = 0;
+    let agregadas = 0;
+
+    for (const r of renglones) {
+      const { item } = r;
+      const tabla = item.categoria === 'celular' ? 'celulares' : 'accesorios';
+      const quedan = cantidadEnTicket(r);
+      const sacar = item.ids.slice(quedan);
+      if (sacar.length > 0) {
+        const { error } = await actualizarUnidades(tabla, sacar, { estado: 'disponible', fecha_venta: null, ...SIN_CUENTA });
+        if (error) errores.push('sacar ' + nombreRenglon(item) + ': ' + error.message);
+        else devueltas += sacar.length;
+      }
+      const precioArs = parseFloat(r.precio);
+      if (quedan > 0 && Math.round(precioArs) !== Math.round(precioUnidadArsDe(item))) {
+        // Se convierte con la cotizacion del dia de la venta, para no mover el resto del historial
+        const cambios = { precio_usd: redondear(precioArs / cotizacionDe(item)) };
+        if (tienePrecioFijo(item)) cambios.precio_revendedor_ars = redondear(precioArs);
+        const { error } = await actualizarUnidades(tabla, item.ids.slice(0, quedan), cambios);
+        if (error) errores.push('precio de ' + nombreRenglon(item) + ': ' + error.message);
+        else corregidos += 1;
+      }
+    }
+
+    for (const n of nuevos) {
+      const cantidad = Math.min(n.lote.cantidad, Math.max(1, parseInt(n.cantidad) || 1));
+      const { error } = await marcarVendido(
+        n.tabla,
+        n.lote.ids.slice(0, cantidad),
+        { precio_usd: redondear(parseFloat(n.precio) / cotTicket), cotizacion_venta: cotTicket },
+        base.fecha_venta,
+        cotizacionCostoDe(base)
+      );
+      if (error) errores.push('agregar ' + (n.tabla === 'celulares' ? n.lote.modelo : n.lote.tipo + ' ' + n.lote.modelo) + ': ' + error.message);
+      else agregadas += cantidad;
+    }
+
+    if (errores.length > 0) toast.error('No se pudo ' + errores.join('; '), { duration: 8000 });
+    const hechos = [
+      corregidos > 0 ? corregidos + ' precio(s) corregido(s)' : '',
+      devueltas > 0 ? devueltas + ' unidad(es) volvieron al stock' : '',
+      agregadas > 0 ? agregadas + ' unidad(es) agregada(s)' : '',
+    ].filter(Boolean);
+    if (hechos.length > 0) toast.success('Venta actualizada: ' + hechos.join(', '));
+    else if (errores.length === 0) toast('No hubo cambios');
+    cargarDatos(false);
+  }
+
+  // Anular una venta de varios productos: todo vuelve al stock. Para sacar uno solo, Editar.
+  const confirmarAnulacionTicket = (ticket) => {
+    if (ticket.renglones.length === 1) {
+      confirmarAnulacion(ticket.renglones[0]);
+      return;
+    }
+    setDialogo({
+      titulo: 'Anular toda esta venta?',
+      texto:
+        'Los ' + ticket.unidades + ' productos (' + ticket.renglones.map((r) => (r.cantidad > 1 ? r.cantidad + ' x ' : '') + nombreRenglon(r)).join(', ') +
+        ') vuelven al stock disponible. Si solo queres sacar uno, toca Editar.',
+      botones: [{ etiqueta: 'Anular toda la venta', clase: 'bg-red-600 hover:bg-red-700', accion: () => anularTicket(ticket) }],
+    });
+  };
+  async function anularTicket(ticket) {
+    for (const tabla of ['celulares', 'accesorios']) {
+      const ids = ticket.renglones.filter((r) => (r.categoria === 'celular') === (tabla === 'celulares')).flatMap((r) => r.ids);
+      if (ids.length === 0) continue;
+      const { error } = await actualizarUnidades(tabla, ids, { estado: 'disponible', fecha_venta: null, ...SIN_CUENTA });
+      if (error) {
+        toast.error('Error al anular la venta: ' + error.message);
+        cargarDatos(false);
+        return;
+      }
+    }
+    toast.success('Venta anulada, los ' + ticket.unidades + ' productos volvieron al stock');
+    cargarDatos(false);
+  }
+
   // ---------- Corregir el precio de un equipo que tiene un revendedor o una sena ----------
   // Cambia solo lo que debe esa persona por ese equipo: el saldo sube o baja la diferencia. No
   // toca el precio del stock ni lo que ya entrego.
@@ -3417,10 +3549,45 @@ function Admin() {
     (v.color ? ' ' + v.color : '');
   const horaDe = (iso) => new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
+  // Historial como tickets: lo que se vendio junto (el celular con su funda y su vidrio) va en una
+  // sola tarjeta, con la ganancia de cada cosa y la del combo (audios del 09/12)
+  const ticketsVentas = armarTickets(ventasAgrupadas);
+  // Montos que se muestran de un renglon: en un equipo de una cuenta, el precio entero; si no, lo cobrado
+  const cubiertoDe = (r) => r.categoria !== 'cobro' && r.cubierto_usd > 0.005;
+  const arsDeRenglon = (r) => (cubiertoDe(r) ? precioUnidadArsDe(r) * r.cantidad : r.cobrado_ars);
+  const usdDeRenglon = (r) => (cubiertoDe(r) ? r.precio_usd : r.cobrado_usd);
+  const esRegalo = (r) => r.categoria !== 'cobro' && !(Number(r.precio_usd) > 0);
+  const nombreRenglon = (r) =>
+    r.categoria === 'celular' ? r.modelo + ' ' + (r.capacidad || '') : r.categoria === 'cobro' ? r.revendedor : r.tipo + ' - ' + r.modelo;
+  // Buscador (audio del 10/12): modelo, capacidad, color, persona, señas, permutas, regalos, un dia
+  // ("9/12") o un monto en pesos o dolares ("1.500.000"), dentro del mes elegido
+  const textoBusquedaVenta = (r, t) =>
+    [
+      r.categoria === 'cobro' ? CUENTAS[r.cuenta].cobro + ' pago ' + (r.cuenta === 'sena' ? 'seña' : 'revendedor') : r.categoria,
+      r.modelo, r.capacidad, r.color, r.tipo, r.detalles, r.revendedor,
+      origenDeVenta(r) ? textoOrigen(origenDeVenta(r)) : '',
+      permutaDe(r) > 0 ? 'permuta' : '',
+      esRegalo(r) ? 'regalo gratis' : '',
+      fechaCorta(t.fecha_venta),
+    ].join(' ');
+  const montosBusquedaVenta = (r, t) => [
+    r.cobrado_ars, r.cobrado_usd, r.precio_usd, arsDeRenglon(r), usdDeRenglon(r),
+    r.categoria === 'cobro' ? NaN : precioUnidadArsDe(r),
+    t.cobrado_ars, t.cobrado_usd, t.renglones.reduce((acc, x) => acc + arsDeRenglon(x), 0),
+  ];
+  const ticketsVisibles = busquedaVentas.trim()
+    ? buscarTickets(ticketsVentas, busquedaVentas, { textoDe: textoBusquedaVenta, montosDe: montosBusquedaVenta })
+    : ticketsVentas;
+  const cambiarBusquedaVentas = (texto) => {
+    setBusquedaVentas(texto);
+    setPaginaActual(1);
+    setGananciaAbierta(null);
+  };
+
   const ventasPorPagina = esEscritorio ? VENTAS_POR_PAGINA : 5;
-  const totalPaginas = Math.ceil(ventasAgrupadas.length / ventasPorPagina);
+  const totalPaginas = Math.ceil(ticketsVisibles.length / ventasPorPagina);
   const pagina = Math.min(paginaActual, Math.max(1, totalPaginas));
-  const ventasPaginadas = ventasAgrupadas.slice((pagina - 1) * ventasPorPagina, pagina * ventasPorPagina);
+  const ticketsPaginados = ticketsVisibles.slice((pagina - 1) * ventasPorPagina, pagina * ventasPorPagina);
 
   // Plata que entro por mes (ultimos 12 meses con movimientos). Cada peso cuenta el dia en que
   // entro: las ventas a la cotizacion de su dia, los pagos a cuenta por los pesos que se
@@ -4554,8 +4721,8 @@ function Admin() {
                 )}
                 <p className="text-[10px] text-gray-400 mt-3">
                   Margen = ganancia del equipo sobre su precio de venta. Cada equipo cuenta entero el dia en que se vendio, aunque lo hayan
-                  pagado en partes; los cobros a cuenta que todavia no pagaron un equipo no entran. Es solo informativo: no cambia ningun
-                  total.
+                  pagado en partes; los cobros a cuenta que todavia no pagaron un equipo no entran. Lo regalado (a $ 0) no cuenta como
+                  venta, pero su costo se descuenta del equipo con el que se regalo. Es solo informativo: no cambia ningun total.
                 </p>
               </div>
             )}
@@ -4568,13 +4735,188 @@ function Admin() {
                 (hayColumnaGraficos ? 'lg:col-span-2' : 'lg:col-span-3')
               }
             >
+              <div className="px-3 py-2.5 border-b border-gray-200 bg-white">
+                <input
+                  type="search"
+                  value={busquedaVentas}
+                  onChange={(e) => cambiarBusquedaVentas(e.target.value)}
+                  placeholder="Buscar: 14 pro 128, funda, Fernanda, seña, 1.500.000, 9/12..."
+                  aria-label="Buscar en las ventas"
+                  className="w-full min-w-0 border border-gray-200 rounded-lg bg-gray-50 focus:bg-white px-3 py-2 text-base md:text-sm outline-none focus:border-blue-500"
+                />
+                {busquedaVentas.trim() && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-gray-500">
+                    <span>
+                      {ticketsVisibles.length} resultado(s) en {mesSeleccionado === 'todos' ? 'todo el historial' : formatearNombreMes(mesSeleccionado)}
+                      {ticketsVisibles.length > 0 &&
+                        ': ARS $ ' + fmt(Math.round(ticketsVisibles.reduce((acc, t) => acc + t.cobrado_ars, 0))) +
+                          ' entraron, ganancia USD ' + fmt(redondear(ticketsVisibles.reduce((acc, t) => acc + t.ganancia_usd, 0)))}
+                    </span>
+                    {mesSeleccionado !== 'todos' && (
+                      <button
+                        type="button"
+                        onClick={() => { setMesSeleccionado('todos'); setPaginaActual(1); }}
+                        className="font-bold text-blue-600 hover:underline"
+                      >
+                        Buscar en todos los meses
+                      </button>
+                    )}
+                    <button type="button" onClick={() => cambiarBusquedaVentas('')} className="font-bold text-gray-600 hover:underline">
+                      Limpiar
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="flex-grow grid grid-cols-1 sm:grid-cols-2 gap-px bg-gray-100 content-start">
-                {ventasPaginadas.map((item) => {
+                {ticketsPaginados.map((t) => {
+                  const abierta = gananciaAbierta === t.clave;
+                  const botonExplicacion = (
+                    <button
+                      type="button"
+                      aria-expanded={abierta}
+                      onClick={() => setGananciaAbierta(abierta ? null : t.clave)}
+                      className="text-[11px] font-bold text-green-700 hover:underline"
+                    >
+                      {abierta ? 'Ocultar' : '¿De dónde sale?'}
+                    </button>
+                  );
+                  const botonesVenta = t.cobro ? (
+                    <span className="flex items-center gap-3 py-1 text-[11px] font-bold">
+                      {t.renglones[0].estimada && <span className="text-purple-700">Estimado</span>}
+                      <button onClick={() => verPagosDe(t.renglones[0])} className="text-blue-600 hover:underline">
+                        Ver pagos
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-3 py-1 text-[11px] font-bold">
+                      <button onClick={() => abrirEdicionTicket(t)} className="text-blue-600 hover:underline">
+                        Editar
+                      </button>
+                      <button onClick={() => confirmarAnulacionTicket(t)} className="text-gray-400 hover:text-red-500 hover:underline">
+                        Anular venta
+                      </button>
+                    </span>
+                  );
+                  const lineasExplicacion = (r) => explicarGanancia(r, { cotVenta: cotizacionDe(r), cotCosto: cotizacionCostoDe(r) });
+                  const explicacion = abierta && (
+                    <ul className="mt-2 space-y-1 rounded-lg border border-green-200 bg-green-50 p-2.5 text-[11px] font-medium leading-snug text-gray-700">
+                      {t.renglones.length === 1
+                        ? lineasExplicacion(t.renglones[0]).map((linea) => (
+                            <li key={linea} className={linea.startsWith('Ganancia:') ? 'font-black text-green-800' : ''}>
+                              {linea}
+                            </li>
+                          ))
+                        : t.renglones.map((r) => (
+                            <li key={r.claveGrupo} className="pb-1 border-b border-green-200">
+                              <span className="block font-black text-gray-900">
+                                {(r.cantidad > 1 ? r.cantidad + ' x ' : '') + nombreRenglon(r)}
+                                {esRegalo(r) ? ' (regalo)' : ''}
+                              </span>
+                              {lineasExplicacion(r).map((linea) => (
+                                <span key={linea} className={'block ' + (linea.startsWith('Ganancia:') ? 'font-bold text-green-800' : '')}>
+                                  {linea}
+                                </span>
+                              ))}
+                            </li>
+                          ))}
+                      {t.renglones.length > 1 && (
+                        <li className="font-black text-green-800">
+                          Ganancia de toda la venta: USD {fmt(redondear(t.ganancia_usd))}
+                          {t.renglones.some(esRegalo) ? '. Lo regalado no se cobro, pero su costo se descuenta de la ganancia.' : ''}
+                        </li>
+                      )}
+                    </ul>
+                  );
+
+                  // Venta de varios productos: una sola tarjeta, lo principal arriba y lo demas abajo
+                  if (t.renglones.length > 1) {
+                    const totalArs = t.renglones.reduce((acc, r) => acc + arsDeRenglon(r), 0);
+                    const totalUsd = t.renglones.reduce((acc, r) => acc + usdDeRenglon(r), 0);
+                    return (
+                      <div key={t.clave} className="p-3 bg-white hover:bg-gray-50 transition">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] uppercase font-bold text-gray-400 block mb-1">
+                              Venta - {fechaCorta(t.fecha_venta)} - {t.unidades} productos
+                            </span>
+                            <ul className="space-y-1">
+                              {t.renglones.map((r, i) => {
+                                const origen = origenDeVenta(r);
+                                return (
+                                  <li key={r.claveGrupo} className="flex items-start justify-between gap-2">
+                                    <span className="min-w-0">
+                                      <span className={'block font-semibold break-words ' + (i === 0 ? 'text-sm text-gray-800' : 'text-xs text-gray-700')}>
+                                        {r.cantidad > 1 && (
+                                          <span className="mr-1 px-1 rounded border border-gray-300 bg-gray-100 text-gray-900 text-[11px] font-black whitespace-nowrap">
+                                            {r.cantidad} x
+                                          </span>
+                                        )}
+                                        {nombreRenglon(r)}
+                                        <CirculoColor color={r.color} />
+                                      </span>
+                                      <span className="block text-[11px] font-semibold text-gray-500">
+                                        {esRegalo(r) ? (
+                                          <span className="text-amber-700">Regalo ($ 0)</span>
+                                        ) : (
+                                          <Fragment>
+                                            {permutaDe(r) > 0 ? 'Cobrado' : 'Venta'}: <span className="font-bold text-gray-800">ARS $ {fmt(Math.round(arsDeRenglon(r)))}</span>
+                                            {' - USD ' + fmt(usdDeRenglon(r))}
+                                            {r.cantidad > 1 ? ' (USD ' + fmt(r.precioUnidadUsd) + ' c/u)' : ''}
+                                          </Fragment>
+                                        )}
+                                      </span>
+                                      {origen && <span className="block text-[11px] font-semibold text-purple-700">{textoOrigen(origen)} (pagado de su cuenta)</span>}
+                                      {cubiertoDe(r) && (
+                                        <span className="block text-[11px] font-semibold text-gray-500">
+                                          Ya cobrado antes a cuenta: ARS $ {fmt(Math.round(r.cubierto_ars))}. Entro este dia: ARS $ {fmt(Math.round(r.cobrado_ars))}
+                                        </span>
+                                      )}
+                                      {permutaDe(r) > 0 && (
+                                        <span className="block text-[11px] font-semibold text-purple-700">
+                                          Permuta: mas un equipo tomado en ARS $ {fmt(Math.round(permutaDe(r) * cotizacionDe(r)))}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span
+                                      className={'shrink-0 text-[11px] font-bold whitespace-nowrap ' + (r.ganancia_usd < 0 ? 'text-red-600' : 'text-green-600')}
+                                      title="Ganancia USD de este producto"
+                                    >
+                                      {r.ganancia_usd < 0 ? '-' : '+'} $ {fmt(Math.abs(r.ganancia_usd))}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                            <div className="mt-1.5 pt-1.5 border-t border-gray-100 text-[11px] font-semibold text-gray-500">
+                              Total: <span className="font-bold text-gray-800">ARS $ {fmt(Math.round(totalArs))}</span> - USD {fmt(redondear(totalUsd))}
+                            </div>
+                          </div>
+                          <div className="shrink-0 flex flex-col items-end gap-1">
+                            <span className="text-[9px] font-bold text-gray-400 uppercase tracking-wide leading-none text-right">Ganancia USD</span>
+                            <span
+                              className={
+                                'font-bold text-sm px-2 py-1 rounded whitespace-nowrap ' +
+                                (t.ganancia_usd < 0 ? 'text-red-600 bg-red-50' : 'text-green-600 bg-green-50')
+                              }
+                            >
+                              {t.ganancia_usd < 0 ? '-' : '+'} $ {fmt(Math.abs(t.ganancia_usd))}
+                            </span>
+                            <span className="text-[10px] font-semibold text-gray-400 leading-none">de toda la venta</span>
+                            {botonExplicacion}
+                            {botonesVenta}
+                          </div>
+                        </div>
+                        {explicacion}
+                      </div>
+                    );
+                  }
+
+                  const item = t.renglones[0];
                   const ganancia = item.ganancia_usd;
                   // Equipo de una cuenta pagado (todo o en parte) con plata entregada antes
                   const cubierto = item.categoria !== 'cobro' && item.cubierto_usd > 0.005;
                   return (
-                    <div key={item.claveGrupo} className="p-3 bg-white hover:bg-gray-50 transition">
+                    <div key={t.clave} className="p-3 bg-white hover:bg-gray-50 transition">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">
@@ -4650,46 +4992,22 @@ function Admin() {
                             Del equipo: USD {fmt(item.ganancia_total_usd)}. El resto esta en sus pagos.
                           </span>
                         )}
-                        <button
-                          type="button"
-                          aria-expanded={gananciaAbierta === item.claveGrupo}
-                          onClick={() => setGananciaAbierta(gananciaAbierta === item.claveGrupo ? null : item.claveGrupo)}
-                          className="text-[11px] font-bold text-green-700 hover:underline"
-                        >
-                          {gananciaAbierta === item.claveGrupo ? 'Ocultar' : '¿De dónde sale?'}
-                        </button>
-                        {item.categoria === 'cobro' ? (
-                          <span className="flex items-center gap-3 py-1 text-[11px] font-bold">
-                            {item.estimada && <span className="text-purple-700">Estimado</span>}
-                            <button onClick={() => verPagosDe(item)} className="text-blue-600 hover:underline">
-                              Ver pagos
-                            </button>
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-3 py-1 text-[11px] font-bold">
-                            <button onClick={() => abrirEdicionVenta(item)} className="text-blue-600 hover:underline">
-                              Editar
-                            </button>
-                            <button onClick={() => confirmarAnulacion(item)} className="text-gray-400 hover:text-red-500 hover:underline">
-                              Anular venta
-                            </button>
-                          </span>
-                        )}
+                        {botonExplicacion}
+                        {botonesVenta}
                       </div>
                     </div>
-                    {gananciaAbierta === item.claveGrupo && (
-                      <ul className="mt-2 space-y-1 rounded-lg border border-green-200 bg-green-50 p-2.5 text-[11px] font-medium leading-snug text-gray-700">
-                        {explicarGanancia(item, { cotVenta: cotizacionDe(item), cotCosto: cotizacionCostoDe(item) }).map((linea) => (
-                          <li key={linea} className={linea.startsWith('Ganancia:') ? 'font-black text-green-800' : ''}>
-                            {linea}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    {explicacion}
                     </div>
                   );
                 })}
-                {ventasFiltradas.length === 0 && <p className="sm:col-span-2 bg-white text-center p-8 text-gray-500">No hay ventas registradas.</p>}
+                {ticketsVisibles.length === 0 && (
+                  <p className="sm:col-span-2 bg-white text-center p-8 text-gray-500">
+                    {busquedaVentas.trim()
+                      ? 'No se encontro nada con "' + busquedaVentas.trim() + '"' +
+                        (mesSeleccionado === 'todos' ? '.' : ' en ' + formatearNombreMes(mesSeleccionado) + '.')
+                      : 'No hay ventas registradas.'}
+                  </p>
+                )}
               </div>
               {totalPaginas > 1 && (
                 <div className="bg-gray-50 p-3 md:p-4 border-t border-gray-200 flex justify-between items-center gap-2 mt-auto">
@@ -5273,6 +5591,200 @@ function Admin() {
               </button>
               <button type="submit" disabled={guardando} className="disabled:opacity-60 flex-1 bg-blue-600 text-white px-4 py-2.5 rounded-lg font-bold shadow-sm hover:bg-blue-700 transition">
                 Guardar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR UNA VENTA ENTERA (TICKET) */}
+      {edicionTicket && (
+        <div className="fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-3 md:p-4 backdrop-blur-sm">
+          <form
+            onSubmit={conBloqueo(guardarEdicionTicket)}
+            autoComplete="off"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 md:p-6 border border-gray-100 max-h-[90vh] overflow-y-auto"
+          >
+            <h2 className="text-xl font-bold text-gray-800">Editar venta</h2>
+            <p className="text-sm font-semibold text-gray-600 mt-1">Venta del {fechaCorta(edicionTicket.ticket.fecha_venta)}</p>
+
+            <ul className="mt-3 space-y-2">
+              {edicionTicket.renglones.map((r, i) => {
+                const quedan = cantidadEnTicket(r);
+                const sacado = quedan === 0;
+                return (
+                  <li key={r.item.claveGrupo} className={'border rounded-lg p-2.5 ' + (sacado ? 'bg-gray-50 border-dashed border-gray-300' : 'bg-white border-gray-200')}>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className={'min-w-0 text-sm font-bold break-words ' + (sacado ? 'text-gray-400 line-through' : 'text-gray-800')}>
+                        {nombreItem(r.item, r.item.categoria === 'celular' ? 'celulares' : 'accesorios')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => cambiarRenglonTicket(i, { cantidad: sacado ? r.item.cantidad : 0 })}
+                        className={'shrink-0 text-xs font-bold hover:underline px-1 ' + (sacado ? 'text-blue-600' : 'text-red-500')}
+                      >
+                        {sacado ? 'Volver a ponerlo' : 'Sacar'}
+                      </button>
+                    </div>
+                    {sacado ? (
+                      <p className="mt-1 text-[11px] font-semibold text-gray-500">Al guardar vuelve al stock disponible.</p>
+                    ) : (
+                      <div className="mt-2 flex items-stretch gap-2">
+                        {r.item.cantidad > 1 && (
+                          <div className="shrink-0 inline-flex items-center border border-gray-300 rounded-lg overflow-hidden bg-white">
+                            <button
+                              type="button"
+                              aria-label="Sacar una unidad"
+                              onClick={() => cambiarRenglonTicket(i, { cantidad: quedan - 1 })}
+                              className="w-8 h-9 font-black text-gray-700 hover:bg-gray-100"
+                            >
+                              -
+                            </button>
+                            <span className="min-w-7 px-1 text-center text-sm font-bold text-gray-800">{quedan}</span>
+                            <button
+                              type="button"
+                              aria-label="Volver a sumar una unidad"
+                              disabled={quedan >= r.item.cantidad}
+                              onClick={() => cambiarRenglonTicket(i, { cantidad: quedan + 1 })}
+                              className="w-8 h-9 font-black text-gray-700 hover:bg-gray-100 disabled:opacity-30"
+                            >
+                              +
+                            </button>
+                          </div>
+                        )}
+                        <InputPesos
+                          value={r.precio}
+                          onChange={(precio) => cambiarRenglonTicket(i, { precio })}
+                          placeholder="Precio en pesos"
+                          aria-label={'Precio por unidad de ' + nombreRenglon(r.item)}
+                          className="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 bg-white text-base md:text-sm font-bold text-gray-800 outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => cambiarRenglonTicket(i, { precio: '0' })}
+                          className="shrink-0 px-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-bold hover:bg-amber-100"
+                        >
+                          Regalo
+                        </button>
+                      </div>
+                    )}
+                    {!sacado && (
+                      <p className="mt-1 text-[11px] font-semibold text-gray-500">
+                        {r.item.cantidad > 1 && quedan < r.item.cantidad ? r.item.cantidad - quedan + ' unidad(es) vuelven al stock. ' : ''}
+                        {quedan > 1 ? 'Precio por unidad. ' : ''}
+                        {parseFloat(r.precio) === 0 ? 'Regalo ($ 0)' : 'Subtotal: ARS $ ' + fmt(Math.round(quedan * (parseFloat(r.precio) || 0)))}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+              {edicionTicket.nuevos.map((n) => (
+                <li key={n.clave} className="border border-blue-200 bg-blue-50 rounded-lg p-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 text-sm font-bold text-gray-800 break-words">
+                      {nombreItem(n.lote, n.tabla)}
+                      <span className="block text-[11px] font-semibold text-blue-700">Se agrega a esta venta (sale del stock)</span>
+                    </span>
+                    <button type="button" onClick={() => quitarNuevoTicket(n.clave)} className="shrink-0 text-xs font-bold text-red-500 hover:underline px-1">
+                      Quitar
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-stretch gap-2">
+                    <div className="shrink-0 inline-flex items-center border border-gray-300 rounded-lg overflow-hidden bg-white">
+                      <button
+                        type="button"
+                        aria-label="Restar una unidad"
+                        disabled={n.cantidad <= 1}
+                        onClick={() => cambiarNuevoTicket(n.clave, { cantidad: n.cantidad - 1 })}
+                        className="w-8 h-9 font-black text-gray-700 hover:bg-gray-100 disabled:opacity-30"
+                      >
+                        -
+                      </button>
+                      <span className="min-w-7 px-1 text-center text-sm font-bold text-gray-800">{n.cantidad}</span>
+                      <button
+                        type="button"
+                        aria-label="Sumar una unidad"
+                        disabled={n.cantidad >= n.lote.cantidad}
+                        onClick={() => cambiarNuevoTicket(n.clave, { cantidad: n.cantidad + 1 })}
+                        className="w-8 h-9 font-black text-gray-700 hover:bg-gray-100 disabled:opacity-30"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <InputPesos
+                      value={n.precio}
+                      onChange={(precio) => cambiarNuevoTicket(n.clave, { precio })}
+                      placeholder="Precio en pesos"
+                      aria-label="Precio por unidad en pesos"
+                      className="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 bg-white text-base md:text-sm font-bold text-gray-800 outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => cambiarNuevoTicket(n.clave, { precio: '0' })}
+                      className="shrink-0 px-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-bold hover:bg-amber-100"
+                    >
+                      Regalo
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] font-semibold text-gray-500">
+                    {n.cantidad > 1 ? 'Precio por unidad. ' : ''}
+                    {parseFloat(n.precio) === 0 ? 'Regalo ($ 0)' : 'Subtotal: ARS $ ' + fmt(Math.round(n.cantidad * (parseFloat(n.precio) || 0)))}
+                  </p>
+                </li>
+              ))}
+            </ul>
+
+            <label className="text-xs font-bold text-gray-600 mt-3 mb-1 block">Agregar algo a esta venta (opcional)</label>
+            <select value="" onChange={(e) => agregarAlTicket(e.target.value)} className={claseInputModal + ' text-gray-700'}>
+              <option value="">Agregar del stock...</option>
+              {stockAccesorios.length > 0 && (
+                <optgroup label="Accesorios">
+                  {stockAccesorios.map((lote) => {
+                    const elegido = edicionTicket.nuevos.find((n) => n.clave === 'accesorios|' + lote.ids[0]);
+                    const restantes = lote.cantidad - (elegido ? elegido.cantidad : 0);
+                    return (
+                      <option key={lote.ids[0]} value={'accesorios|' + lote.ids[0]} disabled={restantes <= 0}>
+                        {lote.tipo} {lote.modelo} {lote.color} - ARS $ {fmt(Math.round(lote.precio_usd * cot))} ({restantes} u.)
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              )}
+              {stockCelulares.length > 0 && (
+                <optgroup label="Celulares">
+                  {stockCelulares.map((lote) => {
+                    const elegido = edicionTicket.nuevos.find((n) => n.clave === 'celulares|' + lote.ids[0]);
+                    const restantes = lote.cantidad - (elegido ? elegido.cantidad : 0);
+                    return (
+                      <option key={lote.ids[0]} value={'celulares|' + lote.ids[0]} disabled={restantes <= 0}>
+                        {lote.modelo} {lote.capacidad} {lote.color} - Bat. {lote.bateria}% - ARS $ {fmt(Math.round(lote.precio_usd * cot))} ({restantes} u.)
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              )}
+            </select>
+
+            <div className="mt-3 bg-gray-50 border border-gray-200 rounded-lg p-3">
+              <div className="flex justify-between gap-2 text-base font-black text-gray-900">
+                <span>Total de la venta</span>
+                <span>ARS $ {fmt(Math.round(totalEdicionTicketArs))}</span>
+              </div>
+              <p className="text-[11px] font-medium text-gray-500 mt-1">
+                Se usa la cotizacion del dia de la venta ($ {fmt(cotizacionDe(edicionTicket.ticket.renglones[0]))}). Lo que saques vuelve al stock y lo
+                que agregues sale del stock. La ganancia se recalcula sola.
+                {edicionTicket.ticket.renglones.some((r) => permutaDe(r) > 0)
+                  ? ' En una permuta el precio es el total del equipo: lo cobrado es ese precio menos el equipo recibido.'
+                  : ''}
+              </p>
+            </div>
+
+            <div className="flex gap-3 mt-4">
+              <button type="button" onClick={() => setEdicionTicket(null)} className="flex-1 bg-gray-200 text-gray-800 px-4 py-2.5 rounded-lg font-bold hover:bg-gray-300 transition">
+                Cancelar
+              </button>
+              <button type="submit" disabled={guardando} className="disabled:opacity-60 flex-1 bg-blue-600 text-white px-4 py-2.5 rounded-lg font-bold shadow-sm hover:bg-blue-700 transition">
+                Guardar cambios
               </button>
             </div>
           </form>
